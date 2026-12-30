@@ -81,11 +81,11 @@ async function publicRequest(path) {
 }
 
 const ASSET_TERMS = {
-  BTC: /\\b(bitcoin|btc)\\b/i,
-  ETH: /\\b(ethereum|ether|eth)\\b/i,
-  XRP: /\\b(xrp|ripple)\\b/i
+  BTC: /\b(bitcoin|btc)\b/i,
+  ETH: /\b(ethereum|ether|eth)\b/i,
+  XRP: /\b(xrp|ripple)\b/i
 };
-const FIFTEEN_MINUTE = /15\\s*[- ]?min(?:ute)?s?\\b|quarter[- ]hour|15m\\b/i;
+const FIFTEEN_MINUTE = /15\s*[- ]?min(?:ute)?s?\b|quarter[- ]hour|15m\b/i;
 
 function marketText(m) {
   return [m.ticker, m.title, m.subtitle, m.yes_sub_title, m.no_sub_title,
