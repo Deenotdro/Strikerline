@@ -62,7 +62,12 @@ async function request(path, options = {}) {
   let data;
   try { data = text ? JSON.parse(text) : {}; } catch (_) { data = { message: 'Non-JSON response from Kalshi' }; }
   if (!response.ok) {
-    const message = data.message || data.error || ('Kalshi returned HTTP ' + response.status);
+    const rawMessage = data.message || data.error;
+    const message = typeof rawMessage === 'string'
+      ? rawMessage
+      : rawMessage && typeof rawMessage === 'object'
+        ? (rawMessage.message || rawMessage.error || JSON.stringify(rawMessage))
+        : ('Kalshi returned HTTP ' + response.status);
     const error = new Error(message);
     error.status = response.status;
     error.code = data.code || 'KALSHI_API_ERROR';
