@@ -10,7 +10,7 @@ function getConfig() {
   return {
     keyId,
     privateKeyPem,
-    baseUrl: (process.env.KALSHI_BASE_URL || (useDemo ? DEMO_BASE : PROD_BASE)).replace(/\\/$/, "")
+    baseUrl: (process.env.KALSHI_BASE_URL || (useDemo ? DEMO_BASE : PROD_BASE)).replace(/\/$/, "")
   };
 }
 
@@ -55,9 +55,9 @@ async function request(method, path) {
     signal: AbortSignal.timeout(10000)
   });
 
-  const text = await response.text();
+  const responseText = await response.text();
   let body;
-  try { body = text ? JSON.parse(text) : {}; } catch { body = {}; }
+  try { body = responseText ? JSON.parse(responseText) : {}; } catch { body = {}; }
 
   if (!response.ok) {
     const error = new Error(body.message || body.error || "Kalshi API request failed (" + response.status + ")");
