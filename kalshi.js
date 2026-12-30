@@ -81,7 +81,7 @@ async function getAccountSnapshot() {
   const [balance, positions, orders] = await Promise.all([
     request('/portfolio/balance'),
     request('/portfolio/positions?count_filter=position&limit=100'),
-    request('/portfolio/events/orders?limit=100')
+    request('/portfolio/orders?limit=100')
   ]);
   return { balance, positions, orders };
 }
