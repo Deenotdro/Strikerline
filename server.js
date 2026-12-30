@@ -621,6 +621,8 @@ setInterval(clock,1000);
 </html>`);
 });
 
+require("./kalshi").attachKalshiRoutes(app);
+
 app.listen(PORT, () => {
   console.log("STRIKELINE SCARFACE EDITION online on " + PORT);
 });
