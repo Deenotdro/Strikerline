@@ -1,29 +1,28 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>STRIKELINE</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;background:#090d13;color:#eef3fa;font-family:Arial;padding:20px}
-h1{letter-spacing:3px;color:#55a8ff}
-.sub{color:#8493a7}
-.card{background:#141c27;border:1px solid #283647;border-radius:14px;padding:18px;margin:14px 0}
-.price{font-size:28px;font-weight:bold;margin-top:8px}
-.green{color:#36d99a}
-.red{color:#ff626c}
-.status{color:#36d99a}
-button{background:#246cce;color:white;border:0;padding:13px 18px;border-radius:9px;font-weight:bold}
+body{margin:0;padding:20px;background:#080c13;color:#edf3fa;font-family:Arial}
+h1{color:#55a8ff;letter-spacing:4px}
+.sub{color:#8998aa;font-size:12px}
+.card{background:#141e2b;border:1px solid #29394d;border-radius:14px;padding:18px;margin:14px 0}
+.price{font-size:29px;font-weight:bold;margin:12px 0}
+.green{color:#39d99b}
+.red{color:#ff6875}
+button{background:#236bca;color:white;border:0;border-radius:9px;padding:12px}
 </style>
 </head>
 <body>
 <h1>STRIKELINE</h1>
-<div class="sub">15 MINUTE MARKET MONITOR</div>
+<div class="sub">MULTI-ASSET 15M MARKET MONITOR</div>
 
 <div class="card">
-SERVER STATUS: <span class="status">ONLINE</span>
-<br><br>
-MARKET DATA: <span id="connection">CONNECTING...</span>
+SERVER <span class="green">● ONLINE</span><br><br>
+DATA <span id="status">CONNECTING</span><br><br>
+LAST UPDATE <span id="updated">--</span>
 </div>
 
 <h2>LIVE MARKETS</h2>
@@ -31,53 +30,74 @@ MARKET DATA: <span id="connection">CONNECTING...</span>
 
 <div class="card">
 <h2>FLIP HUNTER</h2>
-<div id="flip">Waiting for market data...</div>
-<p class="sub">Reversal detection is not active yet.</p>
+<div id="flip">Collecting price data...</div>
+<p class="sub">Reversal signals are not active yet.</p>
 </div>
 
 <div class="card">
 <h2>AUTOMATION</h2>
-<p>Kalshi connection: NOT CONNECTED</p>
+<p>Kalshi: NOT CONNECTED</p>
 <p>Real-money trading: DISABLED</p>
 </div>
 
-<button onclick="updatePrices()">REFRESH MARKETS</button>
+<button onclick="refresh()">REFRESH NOW</button>
 
 <script>
 const assets=["BTC","ETH","XRP"];
+const previous={};
 
-async function updatePrices(){
- const area=document.getElementById("markets");
- document.getElementById("connection").textContent="UPDATING...";
- for(const asset of assets){
-  let id=asset+"-USD";
+async function refresh(){
+ document.getElementById("status").textContent="UPDATING";
+ let failures=0;
+
+ await Promise.all(assets.map(async asset=>{
   let card=document.getElementById(asset);
   if(!card){
    card=document.createElement("div");
    card.className="card";
    card.id=asset;
-   area.appendChild(card);
+   document.getElementById("markets").appendChild(card);
   }
-  card.innerHTML="<b>"+asset+"</b><div class='price'>Loading...</div>";
+
   try{
-   const response=await fetch(
-    "https://api.exchange.coinbase.com/products/"+id+"/ticker"
+   const r=await fetch(
+    "https://api.exchange.coinbase.com/products/"+asset+"-USD/ticker",
+    {cache:"no-store"}
    );
-   if(!response.ok)throw new Error("Unavailable");
-   const data=await response.json();
-   card.innerHTML="<b>"+asset+"</b><div class='price'>$"+
-    Number(data.price).toLocaleString("en-US",{maximumFractionDigits:4})+
-    "</div><span class='sub'>Coinbase spot price</span>";
+   if(!r.ok)throw new Error("API error");
+   const d=await r.json();
+   const price=Number(d.price);
+   if(!Number.isFinite(price))throw new Error("Bad price");
+
+   const old=previous[asset];
+   const direction=old===undefined?"":price>old?"▲":price<old?"▼":"—";
+   const color=old===undefined?"":price>old?"green":price<old?"red":"";
+
+   card.innerHTML="<b>"+asset+"</b>"+
+    "<div class='price'>$"+price.toLocaleString("en-US",
+    {maximumFractionDigits:5})+"</div>"+
+    "<span class='"+color+"'>"+direction+"</span>"+
+    " <span class='sub'>Coinbase spot</span>";
+
+   previous[asset]=price;
   }catch(e){
-   card.innerHTML="<b>"+asset+"</b><div>Data unavailable</div>";
+   failures++;
+   card.innerHTML="<b>"+asset+"</b><p>PRICE UNAVAILABLE</p>";
   }
- }
- document.getElementById("connection").textContent="CHECK COMPLETE";
+ }));
+
+ document.getElementById("status").textContent=
+  failures===0?"CONNECTED":failures===3?"OFFLINE":"PARTIAL DATA";
+
+ document.getElementById("updated").textContent=
+  new Date().toLocaleTimeString();
+
  document.getElementById("flip").textContent=
- "Monitoring foundation ready. Signal engine pending.";
+  "Monitoring price movement. Reversal engine pending.";
 }
-updatePrices();
-setInterval(updatePrices,15000);
+
+refresh();
+setInterval(refresh,5000);
 </script>
 </body>
 </html>
