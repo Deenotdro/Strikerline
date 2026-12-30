@@ -573,14 +573,18 @@ async function updateKalshiContracts(){
   const data=await response.json();
   if(!response.ok)throw new Error(data.message||"Kalshi market scan failed");
   const markets=data.markets||[];
-  el.innerHTML=markets.length?markets.map(m=>`
-   <div style="padding:12px 0;border-bottom:1px solid #28221b">
-    <div class="name">${escapeHtml(m.asset)} · ${m.is15MinuteMatch?"15-MINUTE TEXT MATCH":"DURATION NOT VERIFIED"}</div>
-    <div style="margin:7px 0;font-size:13px;color:#eee9df">${escapeHtml(m.title||m.ticker)}</div>
-    <div class="small">Ticker: ${escapeHtml(m.ticker)} · Closes: ${escapeHtml(m.closeTime||m.expirationTime||"not provided")}</div>
-    <div class="small">YES bid/ask: ${escapeHtml(m.yesBid??"--")} / ${escapeHtml(m.yesAsk??"--")} · NO bid/ask: ${escapeHtml(m.noBid??"--")} / ${escapeHtml(m.noAsk??"--")}</div>
-    <div class="small">Orderbook: ${m.orderbookError?"Unavailable":m.orderbook?"Retrieved":"Not checked"}</div>
-   </div>`).join(""):"<div class='small'>No active BTC, ETH, or XRP contracts found in the current scan.</div>";
+  if(!markets.length){
+   el.innerHTML="<div class='small'>No active BTC, ETH, or XRP contracts found in the current scan.</div>";
+  }else{
+   el.innerHTML=markets.map(function(m){
+    return "<div style='padding:12px 0;border-bottom:1px solid #28221b'>"+
+     "<div class='name'>"+escapeHtml(m.asset)+" · "+(m.is15MinuteMatch?"15-MINUTE TEXT MATCH":"DURATION NOT VERIFIED")+"</div>"+
+     "<div style='margin:7px 0;font-size:13px;color:#eee9df'>"+escapeHtml(m.title||m.ticker)+"</div>"+
+     "<div class='small'>Ticker: "+escapeHtml(m.ticker)+" · Closes: "+escapeHtml(m.closeTime||m.expirationTime||"not provided")+"</div>"+
+     "<div class='small'>YES bid/ask: "+escapeHtml(m.yesBid??"--")+" / "+escapeHtml(m.yesAsk??"--")+" · NO bid/ask: "+escapeHtml(m.noBid??"--")+" / "+escapeHtml(m.noAsk??"--")+"</div>"+
+     "<div class='small'>Orderbook: "+(m.orderbookError?"Unavailable":m.orderbook?"Retrieved":"Not checked")+"</div></div>";
+   }).join("");
+  }
   el.innerHTML+="<div class='small' style='padding-top:12px'>Scanned "+escapeHtml(data.scannedOpenMarkets)+" open markets · "+escapeHtml(data.fifteenMinuteMatches)+" possible 15-minute title matches. Discovery only; no orders are placed.</div>";
  }catch(error){
   el.innerHTML="<div class='small'>Kalshi discovery unavailable: "+escapeHtml(error.message)+"</div>";
