@@ -9,19 +9,23 @@ function getConfig() {
   const keyId = process.env.KALSHI_API_KEY_ID;
   const privateKeyPem = (process.env.KALSHI_PRIVATE_KEY || "").replace(/\\n/g, "\n").trim();
   const useDemo = String(process.env.KALSHI_ENV || "production").toLowerCase() === "demo";
-  const customBase = process.env.KALSHI_BASE_URL;
+  const legacyBase = process.env.KALSHI_BASE_URL;
+  const tradeBase = process.env.KALSHI_TRADE_BASE_URL || legacyBase || (useDemo ? DEMO_TRADE_BASE : PROD_TRADE_BASE);
+  const readBase = process.env.KALSHI_READ_BASE_URL || (legacyBase ? legacyBase : (useDemo ? DEMO_READ_BASE : PROD_READ_BASE));
   return {
     keyId,
     privateKeyPem,
-    baseUrl: (customBase || (useDemo ? DEMO_TRADE_BASE : PROD_TRADE_BASE)).replace(/\/$/, ""),
-    readBaseUrl: (customBase || (useDemo ? DEMO_READ_BASE : PROD_READ_BASE)).replace(/\/$/, ""),
+    baseUrl: tradeBase.replace(/\/$/, ""),
+    readBaseUrl: readBase.replace(/\/$/, ""),
     environment: useDemo ? "demo" : "production"
   };
 }
 
 function signedHeaders(method, path, keyId, privateKeyPem) {
   const timestamp = String(Date.now());
-  const signingText = timestamp + method.toUpperCase() + path.split("?")[0];
+  // Kalshi signatures require the complete API path, including /trade-api/v2.
+  const apiPath = path.startsWith("/trade-api/v2/") ? path : "/trade-api/v2" + path;
+  const signingText = timestamp + method.toUpperCase() + apiPath.split("?")[0];
   const key = crypto.createPrivateKey(privateKeyPem);
   let signature;
   if (key.asymmetricKeyType === "ed25519") {
