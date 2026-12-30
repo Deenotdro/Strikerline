@@ -664,7 +664,8 @@ app.get("/api/kalshi/status", (req, res) => {
 });
 app.post("/api/kalshi/test", async (req, res) => {
   const expected=process.env.STRIKELINE_CONTROL_TOKEN||""; const supplied=req.get("x-strikeline-control-token")||"";
-  if (!expected || supplied.length!==expected.length || !require("crypto").timingSafeEqual(Buffer.from(supplied),Buffer.from(expected))) return res.status(401).json({connected:false,error:"Control token missing or invalid"});
+  const expectedBytes=Buffer.from(expected); const suppliedBytes=Buffer.from(supplied);
+  if (!expected || suppliedBytes.length!==expectedBytes.length || !require("crypto").timingSafeEqual(suppliedBytes,expectedBytes)) return res.status(401).json({connected:false,error:"Control token missing or invalid"});
   try { const s=await kalshi.getAccountSnapshot(); res.set("Cache-Control","no-store"); res.json({connected:true,mode:kalshi.config().mode,balanceRead:true,positionsRead:true,ordersRead:true,positionRows:(s.positions.market_positions||[]).length,orderRows:(s.orders.orders||[]).length,liveOrderSubmission:false}); }
   catch(e) { res.status(e.status||502).json({connected:false,error:e.message,code:e.code||"KALSHI_CONNECTION_FAILED"}); }
 });
