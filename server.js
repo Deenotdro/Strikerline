@@ -7,36 +7,13 @@ const PORT = process.env.PORT || 10000;
 app.use(express.json());
 
 const CRYPTO_ASSETS = ["BTC", "ETH", "XRP", "SOL", "DOGE"];
-const COMMODITY_SYMBOLS = { GOLD:"GC=F", SILVER:"SI=F", COPPER:"HG=F", PLATINUM:"PL=F", WTI:"CL=F" };
+const COMMODITY_SYMBOLS = { GOLD:"XAU", SILVER:"XAG", COPPER:"XCU-FUT", PLATINUM:"XPT", WTI:"WTIOIL-FUT" };
 const ASSETS = [...CRYPTO_ASSETS, ...Object.keys(COMMODITY_SYMBOLS)];
-const YAHOO_CHART_BASES = ["https://query1.finance.yahoo.com/v8/finance/chart/","https://query2.finance.yahoo.com/v8/finance/chart/"];
-const commodityCache = new Map();
-const commodityInFlight = new Map();
-let commodityRateLimitedUntil = 0;
-let commodityRequestQueue = Promise.resolve();
-let commodityLastRequestAt = 0;
-const COMMODITY_CACHE_MS = 60000;
-const COMMODITY_MIN_REQUEST_GAP_MS = 5000;
-const COMMODITY_RATE_LIMIT_BACKOFF_MS = 120000;
+const COMMODITY_API_BASE = "https://api.commoditypriceapi.com/v3";
+const commodityCache = { fetchedAt: 0, payload: null };
+let commodityInFlight = null;
+const COMMODITY_CACHE_MS = 120000; // 2-minute batch cache protects the 7-day trial quota.
 
-function wait(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
-async function queuedCommodityFetch(url) {
-  const task = commodityRequestQueue.then(async () => {
-    const now = Date.now();
-    if (now < commodityRateLimitedUntil) throw new Error("Commodity provider rate limited; retrying after cooldown");
-    const gap = COMMODITY_MIN_REQUEST_GAP_MS - (now - commodityLastRequestAt);
-    if (gap > 0) await wait(gap);
-    commodityLastRequestAt = Date.now();
-    try {
-      return await getJSON(url);
-    } catch (error) {
-      if (String(error.message).includes("429")) commodityRateLimitedUntil = Date.now() + COMMODITY_RATE_LIMIT_BACKOFF_MS;
-      throw error;
-    }
-  });
-  commodityRequestQueue = task.catch(() => {});
-  return task;
-}
 const BASE = "https://api.exchange.coinbase.com";
 const POSITION_SIZE = 100;
 const HOLD_TIME = 15 * 60 * 1000;
@@ -52,7 +29,7 @@ for (const asset of ASSETS) {
     analysis: null,
     lastUpdate: null,
     error: null,
-    source: COMMODITY_SYMBOLS[asset] ? "Yahoo Finance futures reference" : "Coinbase spot",
+    source: COMMODITY_SYMBOLS[asset] ? "CommodityPriceAPI derived market reference" : "Coinbase spot",
     feedStatus: "WAITING FOR DATA"
   };
   lastSignal[asset] = "WAIT";
@@ -72,49 +49,64 @@ async function getJSON(url) {
 }
 
 async function updateCommodityData(asset) {
-  const cached = commodityCache.get(asset);
-  if (cached && Date.now() - cached.fetchedAt < COMMODITY_CACHE_MS) return cached;
-  if (commodityInFlight.has(asset)) return commodityInFlight.get(asset);
-  const task = (async () => {
-    if (Date.now() < commodityRateLimitedUntil) throw new Error("Commodity provider rate limited; retrying after cooldown");
-    let payload = null, lastError = null;
-    for (let i = 0; i < YAHOO_CHART_BASES.length; i++) {
-      try {
-        payload = await queuedCommodityFetch(YAHOO_CHART_BASES[i] + encodeURIComponent(COMMODITY_SYMBOLS[asset]) + "?range=5d&interval=1m&includePrePost=false");
-        break;
-      } catch (error) {
-        lastError = error;
-        if (String(error.message).includes("429") || Date.now() < commodityRateLimitedUntil) break;
+  if (!process.env.COMMODITY_API_KEY) {
+    throw new Error("COMMODITY_API_KEY is missing from the server environment");
+  }
+  if (commodityCache.payload && Date.now() - commodityCache.fetchedAt < COMMODITY_CACHE_MS) {
+    const cachedRate = commodityCache.payload.rates && commodityCache.payload.rates[COMMODITY_SYMBOLS[asset]];
+    if (cachedRate != null) return applyCommodityRate(asset, commodityCache.payload);
+  }
+  if (!commodityInFlight) {
+    commodityInFlight = (async () => {
+      const symbols = Object.values(COMMODITY_SYMBOLS).join(",");
+      const url = COMMODITY_API_BASE + "/rates/latest?symbols=" + encodeURIComponent(symbols);
+      const response = await fetch(url, {
+        headers: { "x-api-key": process.env.COMMODITY_API_KEY, "User-Agent": "STRIKELINE/4.1" },
+        signal: AbortSignal.timeout(10000)
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const detail = payload.message || payload.error || ("HTTP " + response.status);
+        throw new Error("CommodityPriceAPI: " + detail);
       }
-    }
-    if (!payload) throw lastError || new Error("Commodity reference feed unavailable");
-    const result = payload.chart && payload.chart.result && payload.chart.result[0];
-    const quote = result && result.indicators && result.indicators.quote && result.indicators.quote[0];
-    if (!result || !quote || !Array.isArray(result.timestamp)) throw new Error("Commodity provider returned no usable futures data");
-    const rows = result.timestamp.map((time,i)=>({
-      time:Number(time), low:quote.low && quote.low[i]!=null?Number(quote.low[i]):NaN,
-      high:quote.high && quote.high[i]!=null?Number(quote.high[i]):NaN,
-      open:quote.open && quote.open[i]!=null?Number(quote.open[i]):NaN,
-      close:quote.close && quote.close[i]!=null?Number(quote.close[i]):NaN,
-      volume:quote.volume && quote.volume[i]!=null?Number(quote.volume[i]):0
-    })).filter(c=>[c.time,c.low,c.high,c.open,c.close].every(Number.isFinite)).slice(-300);
-    if (!rows.length) throw new Error("Commodity provider returned empty candle history");
-    const meta=result.meta||{}, last=rows[rows.length-1];
-    const price=Number.isFinite(Number(meta.regularMarketPrice))?Number(meta.regularMarketPrice):last.close;
-    const quoteTime=Number(meta.regularMarketTime)||last.time;
-    const age=Math.max(0,Date.now()-quoteTime*1000);
-    market[asset].price=price;
-    market[asset].candles=rows;
-    market[asset].lastUpdate=quoteTime*1000;
-    market[asset].fetchedAt=Date.now();
-    market[asset].feedStatus=age<=300000?"LATEST FUTURES QUOTE":"LAST SESSION / DELAYED";
-    market[asset].error=null;
-    const entry={fetchedAt:Date.now(),price,rows,quoteTime};
-    commodityCache.set(asset,entry);
-    return entry;
-  })().finally(()=>commodityInFlight.delete(asset));
-  commodityInFlight.set(asset,task);
-  return task;
+      if (!payload.rates || typeof payload.rates !== "object") {
+        throw new Error("CommodityPriceAPI returned no rates object");
+      }
+      commodityCache.payload = payload;
+      commodityCache.fetchedAt = Date.now();
+      return payload;
+    })().finally(() => { commodityInFlight = null; });
+  }
+  const payload = await commodityInFlight;
+  return applyCommodityRate(asset, payload);
+}
+
+function applyCommodityRate(asset, payload) {
+  const symbol = COMMODITY_SYMBOLS[asset];
+  const raw = payload.rates && payload.rates[symbol];
+  const price = typeof raw === "number" ? raw : Number(raw && raw.rate);
+  if (!Number.isFinite(price) || price <= 0) {
+    const unresolved = payload.unresolved && payload.unresolved[symbol];
+    throw new Error(unresolved && unresolved.message || ("No current rate returned for " + symbol));
+  }
+  const quoteTime = Number(payload.timestamp) || Math.floor(commodityCache.fetchedAt / 1000);
+  const quoteAge = Math.max(0, Date.now() - quoteTime * 1000);
+  market[asset].price = price;
+  market[asset].lastUpdate = quoteTime * 1000;
+  market[asset].fetchedAt = commodityCache.fetchedAt;
+  market[asset].feedStatus = quoteAge <= 600000 ? "LATEST PROVIDER REFERENCE" : "DELAYED PROVIDER REFERENCE";
+  market[asset].source = "CommodityPriceAPI · " + symbol + " · derived futures/market reference";
+  market[asset].error = null;
+  // This provider's intraday endpoint supplies sampled prices, not OHLC candles.
+  // Never fabricate candles or issue technical signals from a single price series.
+  market[asset].candles = [];
+  market[asset].analysis = {
+    direction: "WAIT",
+    setup: "NO INTRADAY OHLC",
+    score: 0,
+    reasons: ["Price feed connected; reliable intraday OHLC history is not included in this feed"]
+  };
+  return { fetchedAt: commodityCache.fetchedAt, price, quoteTime };
 }
 
 async function updatePrice(asset) {
@@ -130,7 +122,6 @@ async function updatePrice(asset) {
 async function updateCandles(asset) {
   if (COMMODITY_SYMBOLS[asset]) {
     await updateCommodityData(asset);
-    analyze(asset);
     return;
   }
   const data = await getJSON(BASE + "/products/" + asset + "-USD/candles?granularity=60");
@@ -507,7 +498,8 @@ app.get("/api/health", (req, res) => {
     status: "online",
     assets: ASSETS,
     commodityAssets: Object.keys(COMMODITY_SYMBOLS),
-    commodityProvider: "Yahoo Finance futures reference; may be delayed or closed-session",
+    commodityProvider: process.env.COMMODITY_API_KEY ? "CommodityPriceAPI · batched derived reference feed · 2-minute cache" : "CommodityPriceAPI · API key missing",
+    commoditySignalStatus: "WAIT until reliable intraday OHLC history is available; sampled prices are not OHLC candles",
     priceRefresh: "2 seconds",
     analysisRefresh: "15 seconds",
     proofEngine: true,
@@ -580,5 +572,5 @@ app.post("/api/kalshi/test", async (req, res) => {
 // Intentionally no order-create endpoint: live order submission is disabled.
 
 app.listen(PORT, () => {
-  console.log("STRIKELINE SCARFACE EDITION online on " + PORT);
+  console.log("STRIKELINE V4 online on " + PORT + " · commodity provider: " + (process.env.COMMODITY_API_KEY ? "CommodityPriceAPI" : "API key missing"));
 });
