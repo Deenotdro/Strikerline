@@ -280,10 +280,19 @@ function analyze(asset) {
     reasons = downReasons;
   }
 
+  // Estimated reversal risk is a heuristic based on opposing reversal evidence.
+  // It is not a calibrated probability or a guarantee.
+  const opposingEvidence = direction === "BUY" ? flipDown :
+    direction === "SELL" ? flipUp : Math.max(flipUp, flipDown);
+  const flipRisk = direction === "WAIT" ? 50 :
+    Math.min(95, 15 + opposingEvidence * 18);
+
   const analysis = {
     direction,
     setup,
     score,
+    flipRisk,
+    lockCandidate: direction !== "WAIT" && score >= 85 && flipRisk <= 25,
     rsi: Number(currentRSI.toFixed(1)),
     ema9: Number(fast.toFixed(4)),
     ema21: Number(slow.toFixed(4)),
@@ -536,14 +545,18 @@ function renderMarkets(data){
   const ask=a.direction==="BUY"?contract?.yesAsk:a.direction==="SELL"?contract?.noAsk:null;
   const bid=a.direction==="BUY"?contract?.yesBid:a.direction==="SELL"?contract?.noBid:null;
   const spread=ask!==null&&ask!==undefined&&bid!==null&&bid!==undefined?ask-bid:null;
-  const gates=[["Signal detected",a.direction==="BUY"||a.direction==="SELL"],["Signal score ≥ 80",Number(a.score)>=80],["Open Kalshi contract found",!!contract],["Buy quote available",ask!==null&&ask!==undefined],["Spread ≤ 5¢",spread!==null&&spread>=0&&spread<=0.05]];
+  const gates=[["Signal detected",a.direction==="BUY"||a.direction==="SELL"],["Technical score ≥ 85",Number(a.score)>=85],["Flip risk ≤ 25%",Number(a.flipRisk)<=25],["Open Kalshi contract found",!!contract],["Buy quote available",ask!==null&&ask!==undefined],["Spread ≤ 5¢",spread!==null&&spread>=0&&spread<=0.05],["Fresh analysis",!!a.updated&&Date.now()-a.updated<=30000],["Fresh Kalshi quote",!!contract?.fetchedAt&&Date.now()-contract.fetchedAt<=10000]];
   const unlocked=gates.every(g=>g[1]);
+  const flipRisk=Number.isFinite(Number(a.flipRisk))?Math.max(0,Math.min(100,Number(a.flipRisk))):50;
+  const flipColor=flipRisk<=25?"#16A34A":flipRisk<50?"#D97706":"#DC2626";
   return `<div class="card"><div class="name">${asset} · ${a.setup||"COLLECTING DATA"}</div>
-   <div class="signal ${cls}">${a.direction||"WAIT"}</div><div class="score">TECHNICAL SCORE: ${a.score||0}/100 · NOT A WIN PROBABILITY</div>
+   <div class="signal ${cls}">${a.direction||"WAIT"}</div><div class="score">TECHNICAL SCORE: ${a.score||0}/100 · HEURISTIC, NOT WIN PROBABILITY</div>
+   <div class="small" style="display:flex;justify-content:space-between;margin-top:12px"><span>ESTIMATED FLIP RISK</span><b>${flipRisk}%</b></div>
+   <div style="height:9px;background:#303a46;border-radius:99px;overflow:hidden;margin:7px 0 12px"><div style="height:100%;width:${flipRisk}%;background:${flipColor};border-radius:99px"></div></div>
    <div class="small">KALSHI BUY PRICE: ${ask===null||ask===undefined?"—":"$"+ask.toFixed(2)} · SPREAD: ${spread===null?"—":(spread*100).toFixed(1)+"¢"}</div>
    <div class="reason">${gates.map(([label,ok])=>'<div class="gate"><span class="'+(ok?"pass":"fail")+'">'+(ok?"✓":"✕")+'</span><span>'+label+'</span></div>').join("")}</div>
-   <div class="lock ${unlocked?"locked":"unlocked"}">${unlocked?"🔒 HIGH-CONFIDENCE SETUP":"✕ LOCK NOT QUALIFIED"}</div>
-   <div class="small" style="margin-top:8px">${unlocked?"All displayed checks pass. This is not a guarantee.":"At least one requirement is not met. No qualified setup."}</div></div>`;
+   <div class="lock ${unlocked?"locked":"unlocked"}">${unlocked?"🔒 LOCKED SETUP":"✕ LOCK NOT QUALIFIED"}</div>
+   <div class="small" style="margin-top:8px">${unlocked?"All qualification checks pass. A lock is not a guarantee.":"At least one qualification check failed. Do not treat this as a locked setup."}</div></div>`;
  }).join("");
 }
 async function refreshKalshiGate(){try{const r=await fetch("/api/kalshi/markets",{cache:"no-store"});const d=await r.json();latestKalshiMarkets=r.ok?(d.markets||[]):[];}catch(e){latestKalshiMarkets=[];}}
