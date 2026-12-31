@@ -16,8 +16,8 @@ let commodityRateLimitedUntil = 0;
 let commodityRequestQueue = Promise.resolve();
 let commodityLastRequestAt = 0;
 const COMMODITY_CACHE_MS = 60000;
-const COMMODITY_MIN_REQUEST_GAP_MS = 2500;
-const COMMODITY_RATE_LIMIT_BACKOFF_MS = 60000;
+const COMMODITY_MIN_REQUEST_GAP_MS = 5000;
+const COMMODITY_RATE_LIMIT_BACKOFF_MS = 120000;
 
 function wait(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
 async function queuedCommodityFetch(url) {
