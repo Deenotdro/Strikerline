@@ -141,6 +141,10 @@ function attachKalshiRoutes(app) {
             closeTime: m.close_time || null,
             updatedTime: m.updated_time || null,
             volume24h: num(m.volume_24h_fp),
+            yesBidSize: num(m.yes_bid_size_fp),
+            yesAskSize: num(m.yes_ask_size_fp),
+            noBidSize: num(m.no_bid_size_fp),
+            noAskSize: num(m.no_ask_size_fp),
             fetchedAt: Date.now()
           };
         }).filter(Boolean).sort((a, b) => {
@@ -184,18 +188,17 @@ function attachKalshiRoutes(app) {
     res.type("html").send(String.raw`<!doctype html>
 <html lang="en"><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>STRIKELINE | Kalshi Prices</title>
 <style>
-*{box-sizing:border-box}body{margin:0;padding:18px;background:#090909;color:#eee9df;font-family:Arial,sans-serif}
-header{border-bottom:1px solid #49351e;padding:8px 0 18px;margin-bottom:20px}.brand{font:32px Georgia,serif;letter-spacing:5px;color:#d8b77a}
-.sub{font-size:10px;letter-spacing:2px;color:#998b73;margin-top:7px}.status{font-size:11px;color:#c8a66a;margin-top:14px}
-h2{font:17px Georgia,serif;color:#d8b77a;letter-spacing:2px;margin:24px 0 12px}
-.filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}button{background:#171717;border:1px solid #49351e;color:#d8c7a8;padding:10px 14px;border-radius:7px}button.active{background:#49351e;color:white}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
-.card{background:linear-gradient(145deg,#171717,#101010);border:1px solid #49351e;border-radius:8px;padding:15px;min-width:0}
-.asset{font-size:11px;letter-spacing:2px;color:#ad9872}.title{font-size:14px;line-height:1.45;margin:10px 0;color:#f1e8d8}
-.ticker{font-size:10px;color:#8f8678;overflow-wrap:anywhere}.prices{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}
-.quote{background:#0c0c0c;border:1px solid #29231b;padding:10px;border-radius:6px}.label{font-size:10px;color:#9e927f}.value{font-size:20px;font-weight:bold;margin-top:5px;color:#eee2ca}
-.last{margin-top:12px;font-size:12px;color:#c9b78e}.meta{font-size:10px;color:#887e6e;line-height:1.6;margin-top:8px}
-.empty{padding:20px;border:1px solid #49351e;border-radius:8px;color:#c9b78e;line-height:1.6}.foot{font-size:10px;color:#817766;line-height:1.7;margin-top:22px}
+*{box-sizing:border-box}body{margin:0;padding:20px;background:#101318;color:#edf0f4;font-family:Inter,Arial,sans-serif}
+header{border-bottom:1px solid #29313b;padding:8px 0 18px;margin-bottom:20px}.brand{font-size:29px;font-weight:750;letter-spacing:3px;color:#f4f6f8}
+.sub{font-size:10px;letter-spacing:1.5px;color:#9aa6b2;margin-top:7px}.status{font-size:11px;color:#b8c2cc;margin-top:14px}
+h2{font-size:14px;font-weight:750;color:#d9e0e7;letter-spacing:1.5px;margin:24px 0 12px}
+.filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}button{background:#1a212a;border:1px solid #35414e;color:#d8e0e8;padding:10px 14px;border-radius:8px}button.active{background:#e5ebf0;color:#14191f;border-color:#e5ebf0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}.card{background:#191f27;border:1px solid #303a46;border-radius:12px;padding:15px;min-width:0}
+.asset{font-size:10px;letter-spacing:1.5px;color:#aeb9c5}.title{font-size:14px;line-height:1.45;margin:10px 0;color:#f1f4f7}
+.ticker{font-size:10px;color:#8f9ba7;overflow-wrap:anywhere}.prices{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}
+.quote{background:#11161c;border:1px solid #2b3540;padding:10px;border-radius:8px}.label{font-size:10px;color:#9eabb7}.value{font-size:20px;font-weight:700;margin-top:5px;color:#edf2f6}
+.last{margin-top:12px;font-size:12px;color:#c2ccd5}.meta{font-size:10px;color:#8e9aa6;line-height:1.6;margin-top:8px}
+.empty{padding:20px;border:1px solid #303a46;border-radius:10px;color:#c2ccd5;line-height:1.6;background:#191f27}.foot{font-size:10px;color:#8995a1;line-height:1.7;margin-top:22px}
 </style></head><body>
 <header><div class="brand">STRIKELINE</div><div class="sub">KALSHI CONTRACT TERMINAL · PRODUCTION MARKET DATA</div><div class="status" id="status">CONNECTING TO KALSHI…</div></header>
 <h2>OPEN CRYPTO 15-MINUTE CONTRACTS</h2>
