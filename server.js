@@ -6,7 +6,8 @@ const PORT = process.env.PORT || 10000;
 
 app.use(express.json());
 
-const ASSETS = ["BTC", "ETH", "XRP"];
+const ASSETS = ["BTC", "ETH", "XRP", "GOLD", "SILVER", "WTI", "COPPER"];
+const YAHOO_SYMBOLS = { GOLD: "GC=F", SILVER: "SI=F", WTI: "CL=F", COPPER: "HG=F" };
 const BASE = "https://api.exchange.coinbase.com";
 const POSITION_SIZE = 100;
 const HOLD_TIME = 15 * 60 * 1000;
@@ -40,32 +41,34 @@ async function getJSON(url) {
 }
 
 async function updatePrice(asset) {
-  const data = await getJSON(
-    `${BASE}/products/${asset}-USD/ticker`
-  );
-
+  if (YAHOO_SYMBOLS[asset]) return;
+  const data = await getJSON(`${BASE}/products/${asset}-USD/ticker`);
   market[asset].price = Number(data.price);
   market[asset].lastUpdate = Date.now();
   market[asset].error = null;
 }
 
 async function updateCandles(asset) {
-  const data = await getJSON(
-    `${BASE}/products/${asset}-USD/candles?granularity=60`
-  );
-
-  market[asset].candles = data
-    .slice(0, 100)
-    .reverse()
-    .map(c => ({
-      time: Number(c[0]),
-      low: Number(c[1]),
-      high: Number(c[2]),
-      open: Number(c[3]),
-      close: Number(c[4]),
-      volume: Number(c[5])
-    }));
-
+  if (YAHOO_SYMBOLS[asset]) {
+    const symbol = encodeURIComponent(YAHOO_SYMBOLS[asset]);
+    const data = await getJSON(`https://query1.finance.yahoo.com/v8/finance/chart/${symbol}?range=1d&interval=1m`);
+    const result = data.chart && data.chart.result && data.chart.result[0];
+    if (!result || !result.timestamp || !result.indicators || !result.indicators.quote || !result.indicators.quote[0]) throw new Error("Commodity reference feed returned no candles");
+    const q = result.indicators.quote[0];
+    market[asset].candles = result.timestamp.map((time, i) => ({
+      time: Number(time), low: Number(q.low && q.low[i]), high: Number(q.high && q.high[i]),
+      open: Number(q.open && q.open[i]), close: Number(q.close && q.close[i]), volume: Number(q.volume && q.volume[i] || 0)
+    })).filter(c => [c.low,c.high,c.open,c.close].every(Number.isFinite)).slice(-100);
+    const last = market[asset].candles[market[asset].candles.length - 1];
+    if (last) { market[asset].price = last.close; market[asset].lastUpdate = Date.now(); }
+    market[asset].error = null;
+    analyze(asset);
+    return;
+  }
+  const data = await getJSON(`${BASE}/products/${asset}-USD/candles?granularity=60`);
+  market[asset].candles = data.slice(0, 100).reverse().map(c => ({
+    time: Number(c[0]), low: Number(c[1]), high: Number(c[2]), open: Number(c[3]), close: Number(c[4]), volume: Number(c[5])
+  }));
   analyze(asset);
 }
 
@@ -529,7 +532,7 @@ a{color:#ff9d38!important;text-decoration:none;font-weight:800}a:hover{color:#ff
 <div class="section">SIGNAL LEARNING</div>
 <div class="grid" id="learning"></div>
 
-<div class="section">RESULTS BY COIN</div>
+<div class="section">RESULTS BY MARKET</div>
 <div class="grid" id="assets"></div>
 
 <div class="section">RECENT SIGNALS</div>
@@ -575,7 +578,7 @@ let latestKalshiMarkets=[];
 function renderMarkets(data){
  document.getElementById("markets").innerHTML=Object.entries(data).map(([asset,m])=>\`
  <div class="card"><div class="name">\${asset} / USD · SPOT REFERENCE</div><div class="price">\${money(m.price)}</div>
- <div class="small">Updated: \${m.lastUpdate?new Date(m.lastUpdate).toLocaleTimeString():"--"}</div><div class="small">\${m.error?"Feed issue: "+m.error:"Coinbase reference feed"}</div></div>\`).join("");
+ <div class="small">Updated: \${m.lastUpdate?new Date(m.lastUpdate).toLocaleTimeString():"--"}</div><div class="small">\${m.error?"Feed issue: "+m.error:"\${YAHOO_SYMBOLS[asset] ? "Yahoo Finance futures reference · refreshes every 15 seconds" : "Coinbase spot reference feed"}"}</div></div>\`).join("");
  document.getElementById("signals").innerHTML=Object.entries(data).map(([asset,m])=>{
   const a=m.analysis||{}, cls=a.direction==="BUY"?"buy":a.direction==="SELL"?"sell":"wait";
   const contract=latestKalshiMarkets.filter(x=>x.asset===asset).sort((x,y)=>(Date.parse(x.closeTime)||Infinity)-(Date.parse(y.closeTime)||Infinity))[0];
