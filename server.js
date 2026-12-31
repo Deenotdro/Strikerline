@@ -6,7 +6,12 @@ const PORT = process.env.PORT || 10000;
 
 app.use(express.json());
 
-const ASSETS = ["BTC", "ETH", "XRP", "SOL", "DOGE"];
+const CRYPTO_ASSETS = ["BTC", "ETH", "XRP", "SOL", "DOGE"];
+const COMMODITY_SYMBOLS = { GOLD:"GC=F", SILVER:"SI=F", COPPER:"HG=F", PLATINUM:"PL=F", WTI:"CL=F" };
+const ASSETS = [...CRYPTO_ASSETS, ...Object.keys(COMMODITY_SYMBOLS)];
+const YAHOO_CHART_BASES = ["https://query1.finance.yahoo.com/v8/finance/chart/","https://query2.finance.yahoo.com/v8/finance/chart/"];
+const commodityCache = new Map();
+const commodityInFlight = new Map();
 const BASE = "https://api.exchange.coinbase.com";
 const POSITION_SIZE = 100;
 const HOLD_TIME = 15 * 60 * 1000;
@@ -21,7 +26,9 @@ for (const asset of ASSETS) {
     candles: [],
     analysis: null,
     lastUpdate: null,
-    error: null
+    error: null,
+    source: COMMODITY_SYMBOLS[asset] ? "Yahoo Finance futures reference" : "Coinbase spot",
+    feedStatus: "WAITING FOR DATA"
   };
   lastSignal[asset] = "WAIT";
 }
@@ -39,33 +46,68 @@ async function getJSON(url) {
   return response.json();
 }
 
-async function updatePrice(asset) {
-  const data = await getJSON(
-    `${BASE}/products/${asset}-USD/ticker`
-  );
+async function updateCommodityData(asset) {
+  const cached = commodityCache.get(asset);
+  if (cached && Date.now() - cached.fetchedAt < 10000) return cached;
+  if (commodityInFlight.has(asset)) return commodityInFlight.get(asset);
+  const task = (async () => {
+    let payload = null, lastError = null;
+    for (const base of YAHOO_CHART_BASES) {
+      try {
+        payload = await getJSON(base + encodeURIComponent(COMMODITY_SYMBOLS[asset]) + "?range=5d&interval=1m&includePrePost=false");
+        break;
+      } catch (error) { lastError = error; }
+    }
+    if (!payload) throw lastError || new Error("Commodity reference feed unavailable");
+    const result = payload.chart && payload.chart.result && payload.chart.result[0];
+    const quote = result && result.indicators && result.indicators.quote && result.indicators.quote[0];
+    if (!result || !quote || !Array.isArray(result.timestamp)) throw new Error("Commodity provider returned no usable futures data");
+    const rows = result.timestamp.map((time,i)=>({
+      time:Number(time), low:quote.low && quote.low[i]!=null?Number(quote.low[i]):NaN,
+      high:quote.high && quote.high[i]!=null?Number(quote.high[i]):NaN,
+      open:quote.open && quote.open[i]!=null?Number(quote.open[i]):NaN,
+      close:quote.close && quote.close[i]!=null?Number(quote.close[i]):NaN,
+      volume:quote.volume && quote.volume[i]!=null?Number(quote.volume[i]):0
+    })).filter(c=>[c.time,c.low,c.high,c.open,c.close].every(Number.isFinite)).slice(-300);
+    if (!rows.length) throw new Error("Commodity provider returned empty candle history");
+    const meta=result.meta||{}, last=rows[rows.length-1];
+    const price=Number.isFinite(Number(meta.regularMarketPrice))?Number(meta.regularMarketPrice):last.close;
+    const quoteTime=Number(meta.regularMarketTime)||last.time;
+    const age=Math.max(0,Date.now()-quoteTime*1000);
+    market[asset].price=price;
+    market[asset].candles=rows;
+    market[asset].lastUpdate=quoteTime*1000;
+    market[asset].fetchedAt=Date.now();
+    market[asset].feedStatus=age<=300000?"LATEST FUTURES QUOTE":"LAST SESSION / DELAYED";
+    market[asset].error=null;
+    const entry={fetchedAt:Date.now(),price,rows,quoteTime};
+    commodityCache.set(asset,entry);
+    return entry;
+  })().finally(()=>commodityInFlight.delete(asset));
+  commodityInFlight.set(asset,task);
+  return task;
+}
 
+async function updatePrice(asset) {
+  if (COMMODITY_SYMBOLS[asset]) { await updateCommodityData(asset); return; }
+  const data = await getJSON(BASE + "/products/" + asset + "-USD/ticker");
   market[asset].price = Number(data.price);
   market[asset].lastUpdate = Date.now();
+  market[asset].fetchedAt = Date.now();
+  market[asset].feedStatus = "LIVE SPOT";
   market[asset].error = null;
 }
 
 async function updateCandles(asset) {
-  const data = await getJSON(
-    `${BASE}/products/${asset}-USD/candles?granularity=60`
-  );
-
-  market[asset].candles = data
-    .slice(0, 100)
-    .reverse()
-    .map(c => ({
-      time: Number(c[0]),
-      low: Number(c[1]),
-      high: Number(c[2]),
-      open: Number(c[3]),
-      close: Number(c[4]),
-      volume: Number(c[5])
-    }));
-
+  if (COMMODITY_SYMBOLS[asset]) {
+    await updateCommodityData(asset);
+    analyze(asset);
+    return;
+  }
+  const data = await getJSON(BASE + "/products/" + asset + "-USD/candles?granularity=60");
+  market[asset].candles = data.slice(0,100).reverse().map(c=>({
+    time:Number(c[0]),low:Number(c[1]),high:Number(c[2]),open:Number(c[3]),close:Number(c[4]),volume:Number(c[5])
+  }));
   analyze(asset);
 }
 
@@ -433,6 +475,8 @@ app.get("/api/health", (req, res) => {
   res.json({
     status: "online",
     assets: ASSETS,
+    commodityAssets: Object.keys(COMMODITY_SYMBOLS),
+    commodityProvider: "Yahoo Finance futures reference; may be delayed or closed-session",
     priceRefresh: "2 seconds",
     analysisRefresh: "15 seconds",
     proofEngine: true,
