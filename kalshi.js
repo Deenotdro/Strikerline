@@ -103,10 +103,10 @@ function attachKalshiRoutes(app) {
           { symbol: "BTC", names: ["bitcoin", "btc", "xbt"] },
           { symbol: "ETH", names: ["ethereum", "ether", "eth"] },
           { symbol: "XRP", names: ["xrp", "ripple"] },
-          { symbol: "GOLD", names: ["gold", "gc"] },
-          { symbol: "SILVER", names: ["silver", "si"] },
-          { symbol: "WTI", names: ["wti", "crude oil", "cl"] },
-          { symbol: "COPPER", names: ["copper", "hg"] }
+          { symbol: "GOLD", names: ["gold"] },
+          { symbol: "SILVER", names: ["silver"] },
+          { symbol: "WTI", names: ["wti", "crude oil"] },
+          { symbol: "COPPER", names: ["copper"] }
         ];
         const candidates = all.map(m => {
           const text = [m.ticker, m.event_ticker, m.title, m.subtitle].filter(Boolean).join(" ").toLowerCase();
