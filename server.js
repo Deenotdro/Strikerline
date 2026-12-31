@@ -469,20 +469,20 @@ app.get("/", (req, res) => {
 <html>
 <head>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>STRIKELINE | Blackout Market Terminal</title>
+<title>STRIKELINE | Street Market Board</title>
 <style>
 *{box-sizing:border-box}
 :root{color-scheme:dark}
 body{margin:0;background:#090807;color:#f3eee8;font-family:Inter,Arial,sans-serif;padding:20px}
 header{border-bottom:1px solid #49301f;padding:8px 0 19px;margin-bottom:24px}
-.brand{font-size:29px;font-weight:800;letter-spacing:3px;color:#fff7ed}
+.brand{font-size:30px;font-weight:900;letter-spacing:3px;color:#fff7ed;text-shadow:0 2px 18px #f28c2844}
 .subtitle,.name{font-size:10px;letter-spacing:1.7px;color:#b99a7d;margin-top:7px}
 .topline{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap}
 .live{font-size:10px;color:#c5ad98;letter-spacing:1px}
 .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#f28c28;margin-right:7px;box-shadow:0 0 10px #f28c2866}
-.section{color:#f0b477;letter-spacing:1.5px;font-size:14px;font-weight:750;margin:27px 0 13px}
+.section{color:#ff9d38;letter-spacing:1.2px;font-size:14px;font-weight:850;margin:27px 0 13px;text-transform:uppercase}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:13px}
-.card{background:linear-gradient(145deg,#1b140f,#120e0b);border:1px solid #4b3020;border-radius:12px;padding:17px;box-shadow:0 7px 22px #0008}
+.card{background:linear-gradient(145deg,#21160f,#100c09);border:1px solid #684126;border-radius:12px;padding:17px;box-shadow:0 8px 24px #0009}
 .price{font-size:27px;font-weight:750;margin:13px 0;color:#fff7ed}
 .small{font-size:11px;color:#bba895;line-height:1.6}
 .signal{font-size:22px;font-weight:800;margin:13px 0}
@@ -497,12 +497,12 @@ td{padding:12px 8px;border-bottom:1px solid #352419;color:#eadbcd}
 .footer{color:#a58e79;font-size:10px;line-height:1.8;margin:25px 0}
 .gate{display:flex;gap:7px;align-items:center;font-size:11px;line-height:1.5;color:#d0bba8}
 .gate .pass{color:#56d69a;font-weight:900}.gate .fail{color:#ff6868;font-weight:900}
-.flip-meter{height:11px;background:#33251b;border:1px solid #6a442a;border-radius:99px;overflow:hidden;margin:7px 0 12px}
+.flip-meter{height:15px;background:#33251b;border:1px solid #80502d;border-radius:99px;overflow:hidden;margin:8px 0 13px}
 .flip-fill{height:100%;transition:width .25s ease;border-radius:99px}
-.lock{display:inline-flex;align-items:center;gap:7px;padding:9px 12px;border-radius:8px;font-size:11px;font-weight:850;letter-spacing:.7px;margin-top:12px}
-.locked{background:#183328;color:#68e4aa;border:1px solid #39845e}
+.lock{display:flex;align-items:center;justify-content:center;gap:8px;padding:12px;border-radius:9px;font-size:12px;font-weight:900;letter-spacing:.8px;margin-top:14px;width:100%}
+.locked{background:#173326;color:#78f0b5;border:1px solid #3a9b69;box-shadow:0 0 18px #3a9b6922}
 .unlocked{background:#392318;color:#ffad5a;border:1px solid #a65c28}
-a{color:#f2a34a!important;text-decoration:none}a:hover{color:#ffd09a!important;text-decoration:underline}
+a{color:#ff9d38!important;text-decoration:none;font-weight:800}a:hover{color:#ffd09a!important;text-decoration:underline}\n@media(max-width:600px){body{padding:13px}.brand{font-size:25px}.grid{grid-template-columns:1fr}.card{padding:15px}.price{font-size:25px}.section{margin-top:23px}}
 </style>
 </head>
 <body>
@@ -510,29 +510,29 @@ a{color:#f2a34a!important;text-decoration:none}a:hover{color:#ffd09a!important;t
  <div class="topline">
   <div>
    <div class="brand">STRIKELINE</div>
-   <div class="subtitle">BLACKOUT MARKET INTELLIGENCE</div>
+   <div class="subtitle">STREET SMART MARKET SIGNALS</div>
   </div>
   <div class="live"><span class="dot"></span>SYSTEM MONITORING</div>
  </div>
 </header>
 
-<div class="section">01 / COINBASE SPOT REFERENCE</div>
-<div class="card"><div class="name">KALSHI CONTRACT PRICES</div><div class="small">Use the dedicated live Kalshi contract terminal for YES/NO bid, ask and last-trade prices.</div><p><a href="/kalshi" style="color:#d8b77a">OPEN KALSHI CONTRACT TERMINAL →</a></p></div>
+<div class="section">01 / LIVE PRICE CHECK</div>
+<div class="card"><div class="name">KALSHI CONTRACT PRICES</div><div class="small">See the actual Kalshi YES and NO prices here.</div><p><a href="/kalshi" style="color:#d8b77a">OPEN KALSHI PRICES →</a></p></div>
 <div class="grid" id="markets"></div>
 
-<div class="section">02 / FLIP + RIDE HUNTER</div>
+<div class="section">02 / BUY · SELL · WAIT SIGNALS</div>
 <div class="grid" id="signals"></div>
 
-<div class="section">03 / PROOF ENGINE</div>
+<div class="section">03 / TRACK RECORD (PAPER ONLY)</div>
 <div class="grid" id="stats"></div>
 
-<div class="section">ADAPTIVE LEARNING ENGINE</div>
+<div class="section">SIGNAL LEARNING</div>
 <div class="grid" id="learning"></div>
 
-<div class="section">PER-ASSET PERFORMANCE</div>
+<div class="section">RESULTS BY COIN</div>
 <div class="grid" id="assets"></div>
 
-<div class="section">SIGNAL LEDGER / LAST 50</div>
+<div class="section">RECENT SIGNALS</div>
 <div class="card tablewrap">
 <table>
 <thead>
@@ -547,19 +547,19 @@ a{color:#f2a34a!important;text-decoration:none}a:hover{color:#ffd09a!important;t
 </table>
 </div>
 
-<div class="section">15-MINUTE WINDOW</div>
+<div class="section">15-MINUTE TIMER</div>
 <div class="card">
- <div class="small">LOCAL CLOCK COUNTDOWN</div>
+ <div class="small">TIME LEFT IN THIS 15-MINUTE BLOCK</div>
  <div class="stat" id="countdown">--:--</div>
- <div class="small">Display timer only. Not a verified Kalshi contract timer.</div>
+ <div class="small">Simple clock only. Check the Kalshi market for its actual close time.</div>
 </div>
 
 <div class="footer">
-STRIKELINE PAPER PROOF MODE · Hypothetical $100 position per signal.
-Adaptive learning adjusts signal scores only after 20 resolved outcomes per asset/setup/side; it does not change direction or place orders.
-Results are based on Coinbase spot prices, not Kalshi contract fills or settlement.
-Signal scores are heuristic scores, not win probabilities.
-History currently resets when the server restarts. No real-money orders are placed.
+STRIKELINE TRACKING MODE · Simulated $100 per signal.
+Learning only adjusts scores after enough paper results. It does not change BUY/SELL direction or place orders.
+Results use Coinbase price movement, not actual Kalshi trades or payouts.
+Signal strength is a score, not the chance of winning.
+Paper history can reset when the server restarts. No real-money orders are being placed.
 </div>
 
 <script>
@@ -582,18 +582,18 @@ function renderMarkets(data){
   const ask=a.direction==="BUY"?contract?.yesAsk:a.direction==="SELL"?contract?.noAsk:null;
   const bid=a.direction==="BUY"?contract?.yesBid:a.direction==="SELL"?contract?.noBid:null;
   const spread=ask!==null&&ask!==undefined&&bid!==null&&bid!==undefined?ask-bid:null;
-  const gates=[["Signal detected",a.direction==="BUY"||a.direction==="SELL"],["Technical score ≥ 85",Number(a.score)>=85],["Flip risk ≤ 25%",Number(a.flipRisk)<=25],["Open Kalshi contract found",!!contract],["Buy quote available",ask!==null&&ask!==undefined],["Spread ≤ 5¢",spread!==null&&spread>=0&&spread<=0.05],["Fresh analysis",!!a.updated&&Date.now()-a.updated<=30000],["Fresh Kalshi quote",!!contract?.fetchedAt&&Date.now()-contract.fetchedAt<=10000]];
+  const gates=[["BUY or SELL signal",a.direction==="BUY"||a.direction==="SELL"],["Signal strength 85+",Number(a.score)>=85],["Flip risk 25% or less",Number(a.flipRisk)<=25],["Kalshi market is open",!!contract],["Kalshi price is available",ask!==null&&ask!==undefined],["Price gap 5¢ or less",spread!==null&&spread>=0&&spread<=0.05],["Signal is up to date",!!a.updated&&Date.now()-a.updated<=30000],["Kalshi price is up to date",!!contract?.fetchedAt&&Date.now()-contract.fetchedAt<=10000]];
   const unlocked=gates.every(g=>g[1]);
   const flipRisk=Number.isFinite(Number(a.flipRisk))?Math.max(0,Math.min(100,Number(a.flipRisk))):50;
   const flipColor=flipRisk<=25?"#16A34A":flipRisk<50?"#D97706":"#DC2626";
-  return `<div class="card"><div class="name">${asset} · ${a.setup||"COLLECTING DATA"}</div>
-   <div class="signal ${cls}">${a.direction||"WAIT"}</div><div class="score">TECHNICAL SCORE: ${a.score||0}/100 · HEURISTIC, NOT WIN PROBABILITY</div>
-   <div class="small" style="display:flex;justify-content:space-between;margin-top:12px"><span>ESTIMATED FLIP RISK</span><b>${flipRisk}%</b></div>
+  return `<div class="card"><div class="name">${asset} · ${a.setup==="FLIP UP"?"REVERSAL UP":a.setup==="FLIP DOWN"?"REVERSAL DOWN":a.setup==="RIDE UP"?"TREND UP":a.setup==="RIDE DOWN"?"TREND DOWN":a.setup||"GETTING DATA"}</div>
+   <div class="signal ${cls}">${a.direction||"WAIT"}</div><div class="score">SIGNAL STRENGTH: ${a.score||0}/100 · NOT A WIN GUARANTEE</div>
+   <div class="small" style="display:flex;justify-content:space-between;margin-top:12px"><span>FLIP RISK (ESTIMATE)</span><b>${flipRisk}%</b></div>
    <div class="flip-meter" role="meter" aria-label="Estimated flip risk" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${flipRisk}"><div class="flip-fill" style="width:${flipRisk}%;background:${flipColor}"></div></div>
-   <div class="small">KALSHI BUY PRICE: ${ask===null||ask===undefined?"—":"$"+ask.toFixed(2)} · SPREAD: ${spread===null?"—":(spread*100).toFixed(1)+"¢"}</div>
+   <div class="small">KALSHI ENTRY PRICE: ${ask===null||ask===undefined?"—":"$"+ask.toFixed(2)} · PRICE GAP: ${spread===null?"—":(spread*100).toFixed(1)+"¢"}</div>
    <div class="reason">${gates.map(([label,ok])=>'<div class="gate"><span class="'+(ok?"pass":"fail")+'">'+(ok?"✓":"✕")+'</span><span>'+label+'</span></div>').join("")}</div>
-   <div class="lock ${unlocked?"locked":"unlocked"}">${unlocked?"🔒 LOCKED SETUP":"✕ LOCK NOT QUALIFIED"}</div>
-   <div class="small" style="margin-top:8px">${unlocked?"All qualification checks pass. 🔒 Lock is a filter, not a guarantee.":"At least one qualification check failed. Do not treat this as a locked setup."}</div></div>`;
+   <div class="lock ${unlocked?"locked":"unlocked"}">${unlocked?"🔒 STRONG SETUP — ALL CHECKS PASS":"🔓 NO LOCK — CHECKS NOT MET"}</div>
+   <div class="small" style="margin-top:8px">${unlocked?"Every safety check passed. Still not a guaranteed win.":"One or more checks failed. Wait for a cleaner setup."}</div></div>`;
  }).join("");
 }
 async function refreshKalshiGate(){try{const r=await fetch("/api/kalshi/markets",{cache:"no-store"});const d=await r.json();latestKalshiMarkets=r.ok?(d.markets||[]):[];}catch(e){latestKalshiMarkets=[];}}
