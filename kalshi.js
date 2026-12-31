@@ -100,7 +100,7 @@ function attachKalshiRoutes(app) {
         }
 
         const assets = [
-          { symbol: "BTC", names: ["bitcoin", "btc"] },
+          { symbol: "BTC", names: ["bitcoin", "btc", "xbt"] },
           { symbol: "ETH", names: ["ethereum", "ether", "eth"] },
           { symbol: "XRP", names: ["xrp", "ripple"] },
           { symbol: "SOL", names: ["solana", "sol"] },
@@ -110,14 +110,15 @@ function attachKalshiRoutes(app) {
         ];
         const candidates = all.map(m => {
           const text = [m.ticker, m.event_ticker, m.title, m.subtitle].filter(Boolean).join(" ").toLowerCase();
+          const tickerText = [m.ticker, m.event_ticker].filter(Boolean).join(" ").toLowerCase();
           const asset = assets.find(a => a.names.some(n =>
-            n.length <= 3 ? new RegExp("(^|[^a-z])" + n + "([^a-z]|$)", "i").test(text) : text.includes(n)
+            n.length <= 3 ? (tickerText.includes(n) || new RegExp("(^|[^a-z])" + n + "([^a-z]|$)", "i").test(text)) : text.includes(n)
           ));
           if (!asset) return null;
           const start = Date.parse(m.open_time || m.created_time || "");
           const end = Date.parse(m.close_time || "");
           const durationMinutes = Number.isFinite(start) && Number.isFinite(end) ? (end - start) / 60000 : null;
-          const explicit15m = /15\s*(m|min|minute)|15m/i.test(text);
+          const explicit15m = /15[-\s]*(m|min|minute)|15m/i.test(text);
           const is15m = explicit15m || (durationMinutes !== null && durationMinutes >= 12 && durationMinutes <= 18);
           if (!is15m || m.status !== "active") return null;
 
