@@ -596,9 +596,9 @@ async function updateProof(){
   \`;
 
   document.getElementById("learning").innerHTML=\`
-   <div class="card"><div class="name">LEARNING STATUS</div><div class="stat">${learning.resolved||0}</div><div class="small">Resolved outcomes used · ${learning.open||0} pending</div></div>
-   <div class="card"><div class="name">MINIMUM SAMPLE</div><div class="stat">${learning.minimumSamplesPerGroup||20}</div><div class="small">Resolved outcomes per asset/setup/side before score adjustment</div></div>
-   <div class="card"><div class="name">MAX ADJUSTMENT</div><div class="stat">±${learning.maxScoreAdjustment||8}</div><div class="small">Score points · direction is never changed by learning</div></div>
+   <div class="card"><div class="name">LEARNING STATUS</div><div class="stat">\${learning.resolved||0}</div><div class="small">Resolved outcomes used · \${learning.open||0} pending</div></div>
+   <div class="card"><div class="name">MINIMUM SAMPLE</div><div class="stat">\${learning.minimumSamplesPerGroup||20}</div><div class="small">Resolved outcomes per asset/setup/side before score adjustment</div></div>
+   <div class="card"><div class="name">MAX ADJUSTMENT</div><div class="stat">±\${learning.maxScoreAdjustment||8}</div><div class="small">Score points · direction is never changed by learning</div></div>
    <div class="card"><div class="name">LEARNING MODEL</div><div class="stat">ADAPTIVE</div><div class="small">Learns from paper outcomes; small samples do not influence scoring</div></div>\`;
 
   document.getElementById("assets").innerHTML=Object.entries(s.byAsset).map(([asset,a])=>\`
