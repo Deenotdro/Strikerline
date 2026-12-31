@@ -103,10 +103,10 @@ function attachKalshiRoutes(app) {
           { symbol: "BTC", names: ["bitcoin", "btc", "xbt"] },
           { symbol: "ETH", names: ["ethereum", "ether", "eth"] },
           { symbol: "XRP", names: ["xrp", "ripple"] },
-          { symbol: "SOL", names: ["solana", "sol"] },
-          { symbol: "DOGE", names: ["dogecoin", "doge"] },
-          { symbol: "BNB", names: ["bnb", "binance coin"] },
-          { symbol: "HYPE", names: ["hyperliquid", "hype"] }
+          { symbol: "GOLD", names: ["gold", "gc"] },
+          { symbol: "SILVER", names: ["silver", "si"] },
+          { symbol: "WTI", names: ["wti", "crude oil", "cl"] },
+          { symbol: "COPPER", names: ["copper", "hg"] }
         ];
         const candidates = all.map(m => {
           const text = [m.ticker, m.event_ticker, m.title, m.subtitle].filter(Boolean).join(" ").toLowerCase();
@@ -201,18 +201,18 @@ h2{font-size:14px;font-weight:750;color:#d9e0e7;letter-spacing:1.5px;margin:24px
 .empty{padding:20px;border:1px solid #303a46;border-radius:10px;color:#c2ccd5;line-height:1.6;background:#191f27}.foot{font-size:10px;color:#8995a1;line-height:1.7;margin-top:22px}
 </style></head><body>
 <header><div class="brand">STRIKELINE</div><div class="sub">KALSHI CONTRACT TERMINAL · PRODUCTION MARKET DATA</div><div class="status" id="status">CONNECTING TO KALSHI…</div></header>
-<h2>OPEN CRYPTO 15-MINUTE CONTRACTS</h2>
+<h2>OPEN CRYPTO + COMMODITY CONTRACTS</h2>
 <div class="filters" id="filters"></div><div id="markets" class="grid"><div class="empty">Loading current Kalshi contracts…</div></div>
 <div class="foot">Quotes are Kalshi contract prices in dollars per contract. YES ask / NO ask are the approximate buy-side prices; verify the order ticket in Kalshi before submitting. Market-list data may lag by several seconds. STRIKELINE does not place orders.</div>
 <script>
 let selected="ALL", latest=[];
-const assets=["ALL","BTC","ETH","XRP","SOL","DOGE","BNB","HYPE"];
+const assets=["ALL","BTC","ETH","XRP","GOLD","SILVER","WTI","COPPER"];
 function fmt(v){return v===null||v===undefined||!Number.isFinite(Number(v))?"—":"$"+Number(v).toFixed(2)}
 function renderFilters(){document.getElementById("filters").innerHTML=assets.map(a=>'<button class="'+(selected===a?'active':'')+'" data-a="'+a+'">'+a+'</button>').join("");document.querySelectorAll("[data-a]").forEach(b=>b.addEventListener("click",()=>{selected=b.dataset.a;renderFilters();render()}))}
 function render(){
  const list=selected==="ALL"?latest:latest.filter(m=>m.asset===selected);
  const root=document.getElementById("markets");
- if(!list.length){root.innerHTML='<div class="empty">No matching open 15-minute crypto contracts were returned by Kalshi right now. This is not a Coinbase fallback. Check again on the next refresh.</div>';return}
+ if(!list.length){root.innerHTML='<div class="empty">No matching open 15-minute crypto or commodity contracts were returned by Kalshi right now. This is not a spot-price fallback. Check again on the next refresh.</div>';return}
  root.innerHTML=list.map(m=>'<article class="card"><div class="asset">'+m.asset+' · KALSHI · OPEN</div><div class="title">'+esc(m.title)+'</div><div class="ticker">'+esc(m.ticker)+'</div><div class="prices"><div class="quote"><div class="label">YES BID</div><div class="value">'+fmt(m.yesBid)+'</div></div><div class="quote"><div class="label">YES ASK · BUY YES</div><div class="value">'+fmt(m.yesAsk)+'</div></div><div class="quote"><div class="label">NO BID</div><div class="value">'+fmt(m.noBid)+'</div></div><div class="quote"><div class="label">NO ASK · BUY NO</div><div class="value">'+fmt(m.noAsk)+'</div></div></div><div class="last">LAST TRADE: '+fmt(m.last)+'</div><div class="meta">Closes: '+(m.closeTime?new Date(m.closeTime).toLocaleString():'—')+'<br>Quote refresh: '+new Date(m.fetchedAt).toLocaleTimeString()+'</div></article>').join("");
 }
 function esc(s){return String(s||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
