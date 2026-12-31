@@ -1,13 +1,20 @@
 
 const express = require("express");
 const learner = require("./learning");
+const kalshi = require("./kalshi");
 const app = express();
 const PORT = process.env.PORT || 10000;
 
 app.use(express.json());
 
-const ASSETS = ["BTC", "ETH", "XRP", "GOLD", "SILVER", "WTI", "COPPER"];
-const YAHOO_SYMBOLS = { GOLD: "GC=F", SILVER: "SI=F", WTI: "CL=F", COPPER: "HG=F" };
+const CRYPTO_ASSETS = ["BTC", "ETH", "XRP", "SOL", "DOGE"];
+const COMMODITY_SYMBOLS = { GOLD:"XAU", SILVER:"XAG", COPPER:"XCU-FUT", PLATINUM:"XPT", WTI:"WTIOIL-FUT" };
+const ASSETS = [...CRYPTO_ASSETS, ...Object.keys(COMMODITY_SYMBOLS)];
+const COMMODITY_API_BASE = "https://api.commoditypriceapi.com/v3";
+const commodityCache = { fetchedAt: 0, payload: null };
+let commodityInFlight = null;
+const COMMODITY_CACHE_MS = 120000; // 2-minute batch cache protects the 7-day trial quota.
+
 const BASE = "https://api.exchange.coinbase.com";
 const POSITION_SIZE = 100;
 const HOLD_TIME = 15 * 60 * 1000;
@@ -22,7 +29,9 @@ for (const asset of ASSETS) {
     candles: [],
     analysis: null,
     lastUpdate: null,
-    error: null
+    error: null,
+    source: COMMODITY_SYMBOLS[asset] ? "CommodityPriceAPI derived market reference" : "Coinbase spot",
+    feedStatus: "WAITING FOR DATA"
   };
   lastSignal[asset] = "WAIT";
 }
@@ -40,41 +49,85 @@ async function getJSON(url) {
   return response.json();
 }
 
+async function updateCommodityData(asset) {
+  if (!process.env.COMMODITY_API_KEY) {
+    throw new Error("COMMODITY_API_KEY is missing from the server environment");
+  }
+  if (commodityCache.payload && Date.now() - commodityCache.fetchedAt < COMMODITY_CACHE_MS) {
+    const cachedRate = commodityCache.payload.rates && commodityCache.payload.rates[COMMODITY_SYMBOLS[asset]];
+    if (cachedRate != null) return applyCommodityRate(asset, commodityCache.payload);
+  }
+  if (!commodityInFlight) {
+    commodityInFlight = (async () => {
+      const symbols = Object.values(COMMODITY_SYMBOLS).join(",");
+      const url = COMMODITY_API_BASE + "/rates/latest?symbols=" + encodeURIComponent(symbols);
+      const response = await fetch(url, {
+        headers: { "x-api-key": process.env.COMMODITY_API_KEY, "User-Agent": "STRIKELINE/4.1" },
+        signal: AbortSignal.timeout(10000)
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const detail = payload.message || payload.error || ("HTTP " + response.status);
+        throw new Error("CommodityPriceAPI: " + detail);
+      }
+      if (!payload.rates || typeof payload.rates !== "object") {
+        throw new Error("CommodityPriceAPI returned no rates object");
+      }
+      commodityCache.payload = payload;
+      commodityCache.fetchedAt = Date.now();
+      return payload;
+    })().finally(() => { commodityInFlight = null; });
+  }
+  const payload = await commodityInFlight;
+  return applyCommodityRate(asset, payload);
+}
+
+function applyCommodityRate(asset, payload) {
+  const symbol = COMMODITY_SYMBOLS[asset];
+  const raw = payload.rates && payload.rates[symbol];
+  const price = typeof raw === "number" ? raw : Number(raw && raw.rate);
+  if (!Number.isFinite(price) || price <= 0) {
+    const unresolved = payload.unresolved && payload.unresolved[symbol];
+    throw new Error(unresolved && unresolved.message || ("No current rate returned for " + symbol));
+  }
+  const quoteTime = Number(payload.timestamp) || Math.floor(commodityCache.fetchedAt / 1000);
+  const quoteAge = Math.max(0, Date.now() - quoteTime * 1000);
+  market[asset].price = price;
+  market[asset].lastUpdate = quoteTime * 1000;
+  market[asset].fetchedAt = commodityCache.fetchedAt;
+  market[asset].feedStatus = quoteAge <= 600000 ? "LATEST PROVIDER REFERENCE" : "DELAYED PROVIDER REFERENCE";
+  market[asset].source = "CommodityPriceAPI · " + symbol + " · derived futures/market reference";
+  market[asset].error = null;
+  // This provider's intraday endpoint supplies sampled prices, not OHLC candles.
+  // Never fabricate candles or issue technical signals from a single price series.
+  market[asset].candles = [];
+  market[asset].analysis = {
+    direction: "WAIT",
+    setup: "NO INTRADAY OHLC",
+    score: 0,
+    reasons: ["Price feed connected; reliable intraday OHLC history is not included in this feed"]
+  };
+  return { fetchedAt: commodityCache.fetchedAt, price, quoteTime };
+}
+
 async function updatePrice(asset) {
-  if (YAHOO_SYMBOLS[asset]) return;
-  const data = await getJSON(`${BASE}/products/${asset}-USD/ticker`);
+  if (COMMODITY_SYMBOLS[asset]) { await updateCommodityData(asset); return; }
+  const data = await getJSON(BASE + "/products/" + asset + "-USD/ticker");
   market[asset].price = Number(data.price);
   market[asset].lastUpdate = Date.now();
+  market[asset].fetchedAt = Date.now();
+  market[asset].feedStatus = "LIVE SPOT";
   market[asset].error = null;
 }
 
 async function updateCandles(asset) {
-  if (YAHOO_SYMBOLS[asset]) {
-    const symbol = encodeURIComponent(YAHOO_SYMBOLS[asset]);
-    const data = await getJSON(`https://query1.finance.yahoo.com/v8/finance/chart/${symbol}?range=1d&interval=1m`);
-    const result = data.chart && data.chart.result && data.chart.result[0];
-    if (!result || !result.timestamp || !result.indicators || !result.indicators.quote || !result.indicators.quote[0]) throw new Error("Commodity reference feed returned no candles");
-    const q = result.indicators.quote[0];
-    market[asset].candles = result.timestamp.map((time, i) => ({
-      time: Number(time),
-      low: q.low && q.low[i] != null ? Number(q.low[i]) : NaN,
-      high: q.high && q.high[i] != null ? Number(q.high[i]) : NaN,
-      open: q.open && q.open[i] != null ? Number(q.open[i]) : NaN,
-      close: q.close && q.close[i] != null ? Number(q.close[i]) : NaN,
-      volume: q.volume && q.volume[i] != null ? Number(q.volume[i]) : 0
-    })).filter(c => [c.low,c.high,c.open,c.close].every(Number.isFinite)).slice(-100);
-    const last = market[asset].candles[market[asset].candles.length - 1];
-    if (last) {
-      market[asset].price = last.close;
-      market[asset].lastUpdate = last.time * 1000;
-      market[asset].error = Date.now() - market[asset].lastUpdate > 120000 ? "Commodity reference quote is over 2 minutes old" : null;
-    }
-    analyze(asset);
+  if (COMMODITY_SYMBOLS[asset]) {
+    await updateCommodityData(asset);
     return;
   }
-  const data = await getJSON(`${BASE}/products/${asset}-USD/candles?granularity=60`);
-  market[asset].candles = data.slice(0, 100).reverse().map(c => ({
-    time: Number(c[0]), low: Number(c[1]), high: Number(c[2]), open: Number(c[3]), close: Number(c[4]), volume: Number(c[5])
+  const data = await getJSON(BASE + "/products/" + asset + "-USD/candles?granularity=60");
+  market[asset].candles = data.slice(0,100).reverse().map(c=>({
+    time:Number(c[0]),low:Number(c[1]),high:Number(c[2]),open:Number(c[3]),close:Number(c[4]),volume:Number(c[5])
   }));
   analyze(asset);
 }
@@ -115,9 +168,8 @@ function createProofTrade(asset, analysis) {
   const price = market[asset].price;
   if (!price || price <= 0) return;
 
-  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   const trade = {
-    id,
+    id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
     asset,
     setup: analysis.setup,
     direction: analysis.direction,
@@ -295,17 +347,10 @@ function analyze(asset) {
     reasons = downReasons;
   }
 
-  const learningAdjustment = direction === "WAIT" ? 0 :
-    learner.getAdjustment(asset, setup, direction);
+  const learningAdjustment = direction === "WAIT" ? 0 : learner.getAdjustment(asset, setup, direction);
   score = Math.max(0, Math.min(99, score + learningAdjustment));
-
-  // Estimated reversal risk is a heuristic based on opposing reversal evidence.
-  // It is not a calibrated probability or a guarantee.
-  const opposingEvidence = direction === "BUY" ? flipDown :
-    direction === "SELL" ? flipUp : Math.max(flipUp, flipDown);
-  const flipRisk = direction === "WAIT" ? 50 :
-    Math.min(95, 15 + opposingEvidence * 18);
-
+  const opposingEvidence = direction === "BUY" ? flipDown : direction === "SELL" ? flipUp : Math.max(flipUp, flipDown);
+  const flipRisk = direction === "WAIT" ? 50 : Math.min(95, 15 + opposingEvidence * 18);
   const analysis = {
     direction,
     setup,
@@ -423,6 +468,7 @@ async function refreshPrices() {
       await updatePrice(asset);
     } catch (error) {
       market[asset].error = error.message;
+      if (market[asset].price != null) market[asset].feedStatus = "LAST GOOD QUOTE · " + error.message;
     }
   }));
 
@@ -435,6 +481,7 @@ async function refreshCandles() {
       await updateCandles(asset);
     } catch (error) {
       market[asset].error = error.message;
+      if (market[asset].price != null) market[asset].feedStatus = "LAST GOOD QUOTE · " + error.message;
     }
   }));
 }
@@ -458,15 +505,15 @@ app.get("/api/proof", (req, res) => {
   });
 });
 
-app.get("/api/learning", (req, res) => {
-  res.set("Cache-Control", "no-store");
-  res.json(learner.getStats());
-});
+app.get("/api/learning", (req, res) => { res.set("Cache-Control", "no-store"); res.json(learner.getStats()); });
 
 app.get("/api/health", (req, res) => {
   res.json({
     status: "online",
     assets: ASSETS,
+    commodityAssets: Object.keys(COMMODITY_SYMBOLS),
+    commodityProvider: process.env.COMMODITY_API_KEY ? "CommodityPriceAPI · batched derived reference feed · 2-minute cache" : "CommodityPriceAPI · API key missing",
+    commoditySignalStatus: "WAIT until reliable intraday OHLC history is available; sampled prices are not OHLC candles",
     priceRefresh: "2 seconds",
     analysisRefresh: "15 seconds",
     proofEngine: true,
@@ -475,12 +522,69 @@ app.get("/api/health", (req, res) => {
 });
 
 app.get("/", (req, res) => {
-  res.set("Cache-Control", "no-store");
   res.sendFile(require("path").join(__dirname, "public", "terminal.html"));
 });
 
-require("./kalshi").attachKalshiRoutes(app);
+// STRIKELINE V4 additions
+const fs = require("fs");
+const path = require("path");
+const V4_FILE = path.join(__dirname, "strikeline-v4-data.json");
+const V4_RISK = { day: new Date().toISOString().slice(0,10), dailyPnl: 0, lossStreak: 0, locked: false, reason: "" };
+function v4Save() { try { fs.writeFileSync(V4_FILE, JSON.stringify({ proof: proof, risk: V4_RISK }, null, 2)); } catch (e) { console.error("V4 save:", e.message); } }
+function v4Load() { try { const x=JSON.parse(fs.readFileSync(V4_FILE,"utf8")); if(Array.isArray(x.proof)){ proof.length=0; proof.push(...x.proof.slice(0,1000)); } if(x.risk && x.risk.day===V4_RISK.day) Object.assign(V4_RISK,x.risk); } catch (_) {} }
+v4Load();
+function v4Aggregate(rows, mins) { const out={}; for(const c of rows){const k=Math.floor(c.time/(mins*60))*(mins*60); if(!out[k]) out[k]={time:k,open:c.open,high:c.high,low:c.low,close:c.close,volume:c.volume}; else {out[k].high=Math.max(out[k].high,c.high);out[k].low=Math.min(out[k].low,c.low);out[k].close=c.close;out[k].volume+=c.volume;}} return Object.keys(out).sort().map(k=>out[k]); }
+function v4Bias(rows) { if(rows.length<25)return "UNKNOWN"; const v=rows.map(c=>c.close), a=ema(v,9), b=ema(v,21), p=v[v.length-1]; return a>b&&p>a?"UP":a<b&&p<a?"DOWN":"NEUTRAL"; }
+function v4Pattern(rows) { if(rows.length<2)return "NONE"; const c=rows[rows.length-1],p=rows[rows.length-2],r=Math.max(c.high-c.low,1e-10),body=Math.abs(c.close-c.open),lo=Math.min(c.open,c.close)-c.low,hi=c.high-Math.max(c.open,c.close); if(body/r<.1)return "DOJI"; if(lo/r>.48&&hi/r<.22&&c.close>c.open)return "HAMMER"; if(hi/r>.48&&lo/r<.22&&c.close<p.close)return "SHOOTING STAR"; if(c.close>c.open&&p.close<p.open&&c.close>p.open&&c.open<p.close)return "BULLISH ENGULFING"; if(c.close<c.open&&p.close>p.open&&c.close<p.open&&c.open>p.close)return "BEARISH ENGULFING"; return "NONE"; }
+function v4Analysis(asset) { const rows=market[asset].candles||[]; if(rows.length<35)return {direction:"WAIT",setup:"COLLECTING DATA",score:0,confidence:"INSUFFICIENT"}; const five=v4Aggregate(rows,5),fifteen=v4Aggregate(rows,15),b1=v4Bias(rows),b5=v4Bias(five),b15=v4Bias(fifteen),p=v4Pattern(rows),cl=rows.map(c=>c.close),r=rsi(cl),fast=ema(cl,9),slow=ema(cl,21),last=rows[rows.length-1],recent=rows.slice(-21,-1),hi=Math.max(...recent.map(c=>c.high)),lo=Math.min(...recent.map(c=>c.low)); let up=0,down=0,flipUp=0,flipDown=0; const ur=[],dr=[]; if(b1==="UP"){up++;ur.push("1m trend up");} if(b1==="DOWN"){down++;dr.push("1m trend down");} if(b5==="UP"){up++;ur.push("5m confirms up");} if(b5==="DOWN"){down++;dr.push("5m confirms down");} if(b15==="UP")up++; if(b15==="DOWN")down++; if(p==="HAMMER"||p==="BULLISH ENGULFING"){flipUp+=2;ur.push(p);} if(p==="SHOOTING STAR"||p==="BEARISH ENGULFING"){flipDown+=2;dr.push(p);} if(last.low<lo&&last.close>lo){flipUp+=2;ur.push("Failed breakdown reclaim");} if(last.high>hi&&last.close<hi){flipDown+=2;dr.push("Failed breakout rejection");} if(last.close>hi)up++; if(last.close<lo)down++; if(r>=50&&r<70&&fast>slow)up++; if(r<=50&&r>30&&fast<slow)down++; let direction="WAIT",setup="NO SETUP",score=0,reasons=["No aligned setup"]; if(flipUp>=2&&b1!=="DOWN"&&b5!=="DOWN"&&flipUp>flipDown){direction="BUY";setup="FLIP UP";score=Math.min(95,55+flipUp*7);reasons=ur;} else if(flipDown>=2&&b1!=="UP"&&b5!=="UP"&&flipDown>flipUp){direction="SELL";setup="FLIP DOWN";score=Math.min(95,55+flipDown*7);reasons=dr;} else if(up>=3&&b1==="UP"&&b5==="UP"&&up>down){direction="BUY";setup="RIDE UP";score=Math.min(95,50+up*8);reasons=ur;} else if(down>=3&&b1==="DOWN"&&b5==="DOWN"&&down>up){direction="SELL";setup="RIDE DOWN";score=Math.min(95,50+down*8);reasons=dr;} if(p==="DOJI"||((b1==="UP"&&b5==="DOWN")||(b1==="DOWN"&&b5==="UP"))){direction="WAIT";setup=p==="DOJI"?"DOJI / WAIT":"TIMEFRAME CONFLICT";score=0;reasons=["Setup vetoed by indecision or timeframe conflict"];} return {direction,setup,score,confidence:score>=82?"STRONG":score>=70?"READY":score>=60?"EARLY":score?"WEAK":"NO TRADE",pattern:p,rsi:Number(r.toFixed(1)),bias:{m1:b1,m5:b5,m15:b15},support:lo,resistance:hi,reasons}; }
+app.get("/api/v4", (req,res)=>{ res.set("Cache-Control","no-store"); const byAsset={}; for(const a of ASSETS) byAsset[a]=v4Analysis(a); const done=proof.filter(t=>t.status!=="OPEN"),wins=done.filter(t=>t.status==="WIN").length; const pnl=done.reduce((s,t)=>s+(t.pnl||0),0); res.json({version:"4.0",markets:market,analysis:byAsset,proof:{total:proof.length,resolved:done.length,open:proof.filter(t=>t.status==="OPEN").length,wins,losses:done.filter(t=>t.status==="LOSS").length,winRate:done.length?Number((wins/done.length*100).toFixed(1)):0,pnl:Number(pnl.toFixed(2)),trades:proof.slice(0,50)},risk:{locked:V4_RISK.locked,reason:V4_RISK.reason,dailyPnl:V4_RISK.dailyPnl,dailyStop:30,lossStreak:V4_RISK.lossStreak,lossStreakStop:3},window:{remainingMs:900000-(Date.now()%900000),entryWindow:Math.floor((Date.now()%900000)/60000)>=3&&Math.floor((Date.now()%900000)/60000)<=4}}); });
+app.get("/v4", (req,res)=>{ res.type("html").send([
+"<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'><title>STRIKELINE V4</title><style>",
+"body{margin:0;padding:16px;background:#090909;color:#eee8dc;font:14px Arial}.logo{font: bold 30px Georgia;letter-spacing:5px;color:#d8b77a}.sub,.small{color:#a99c89;font-size:11px;line-height:1.7}.section{font:16px Georgia;color:#d8b77a;letter-spacing:2px;margin:24px 0 12px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px}.card{background:#151515;border:1px solid #49351e;border-radius:8px;padding:14px}.price,.stat{font-size:24px;margin:12px 0}.buy{color:#55c98d}.sell{color:#e0645d}.wait{color:#d8b77a}.pill{color:#d8b77a;border:1px solid #594326;border-radius:12px;padding:4px 7px;font-size:10px}.table{overflow:auto}table{width:100%;min-width:600px;border-collapse:collapse;font-size:11px}td,th{text-align:left;padding:9px;border-bottom:1px solid #30291f}th{color:#d8b77a}.foot{color:#817767;font-size:10px;line-height:1.7;margin-top:24px}</style></head><body>",
+"<div class='logo'>STRIKELINE</div><div class='sub'>V4 · MULTI-TIMEFRAME PAPER COMMAND</div><div class='section'>KALSHI API LINK</div><div class='card'><div id='kalshiStatus' class='small'>Checking integration status...</div><button onclick='testKalshi()' style='margin-top:12px;background:#b89455;color:#090909;border:0;border-radius:5px;padding:11px 15px;font-weight:bold'>TEST ACCOUNT CONNECTION</button><div id='kalshiResult' class='small' style='margin-top:10px'>Read-only connection test. Live order submission is disabled.</div></div><div class='section'>LIVE MARKETS + SIGNAL RADAR</div><div id='radar' class='grid'></div><div class='section'>15-MINUTE MISSION CLOCK + RISK</div><div id='control' class='grid'></div><div class='section'>PROOF ENGINE</div><div id='proof' class='grid'></div><div class='section'>SIGNAL LEDGER</div><div class='card table'><table><thead><tr><th>ASSET</th><th>SETUP</th><th>SIDE</th><th>ENTRY</th><th>EXIT</th><th>RESULT</th><th>P&L</th></tr></thead><tbody id='ledger'></tbody></table></div><div class='foot'>Paper simulation only. Coinbase spot is not Kalshi contract pricing or settlement. No fees, spread, slippage or real orders. Scores are heuristic, not win probabilities. JSON persistence requires a persistent Render disk to survive restarts.</div>",
+"<script>async function testKalshi(){const token=prompt('Enter STRIKELINE_CONTROL_TOKEN from Render Environment');if(!token)return;const out=document.getElementById('kalshiResult');out.textContent='Testing signed Kalshi connection...';try{const r=await fetch('/api/kalshi/test',{method:'POST',headers:{'x-strikeline-control-token':token}});const d=await r.json();const detail=typeof d.error==='string'?d.error:d.error&&typeof d.error==='object'?JSON.stringify(d.error):String(d.error||'Unknown error');out.textContent=d.connected?'CONNECTED · '+d.mode.toUpperCase()+' · positions '+d.positionRows+' · orders '+d.orderRows+' · LIVE ORDERS DISABLED':'NOT CONNECTED · '+detail+' · CODE '+(d.code||'UNKNOWN');}catch(e){out.textContent='Connection test failed: '+e.message}}fetch('/api/kalshi/status').then(r=>r.json()).then(d=>{document.getElementById('kalshiStatus').textContent='KALSHI · '+d.mode.toUpperCase()+' · credentials '+(d.credentialsConfigured?'configured':'not configured')+' · execution '+d.executionMode;}).catch(()=>{});function cash(n){return n==null?'--':'$'+Number(n).toLocaleString('en-US',{maximumFractionDigits:4})}function pnl(n){return n==null?'--':(n>=0?'+':'-')+'$'+Math.abs(n).toFixed(2)}async function go(){try{let d=await(await fetch('/api/v4',{cache:'no-store'})).json(),a=d.analysis;document.getElementById('radar').innerHTML=Object.keys(a).map(k=>{let x=a[k],m=d.markets[k],cl=x.direction==='BUY'?'buy':x.direction==='SELL'?'sell':'wait';return '<div class=card><b>'+k+' / USD</b><div class=price>'+cash(m.price)+'</div><div class='+cl+' style='+'font-size:22px;font-weight:bold>'+x.direction+' · '+x.setup+'</div><span class=pill>'+x.confidence+' · '+x.score+'/100</span><div class=small>1m '+x.bias.m1+' · 5m '+x.bias.m5+' · 15m '+x.bias.m15+'</div><div class=small>Pattern '+x.pattern+' · RSI '+(x.rsi??'--')+'</div><div class=small>Support '+(x.support??'--')+' · Resistance '+(x.resistance??'--')+'</div><div class=small>'+((x.reasons||[]).join(' · '))+'</div></div>'}).join('');let s=d.proof,r=d.risk,sec=Math.ceil(d.window.remainingMs/1000);document.getElementById('control').innerHTML='<div class=card><b>WINDOW COUNTDOWN</b><div class=stat>'+String(Math.floor(sec/60)).padStart(2,'0')+':'+String(sec%60).padStart(2,'0')+'</div><div class=small>'+(d.window.entryWindow?'Preferred minute 3–4 window':'Monitoring; preferred minute 3–4')+'</div></div><div class=card><b>RISK COMMANDER</b><div class=stat>'+(r.locked?'LOCKED':'CLEAR')+'</div><div class=small>Paper daily P&L '+pnl(r.dailyPnl)+' · loss streak '+r.lossStreak+'/3<br>'+(r.reason||'Paper guardrails active')+'</div></div>';document.getElementById('proof').innerHTML='<div class=card>RESOLVED<div class=stat>'+s.resolved+'</div><div class=small>Open '+s.open+'</div></div><div class=card>WIN RATE<div class=stat>'+s.winRate+'%</div><div class=small>'+s.wins+' wins · '+s.losses+' losses</div></div><div class=card>SIMULATED P&L<div class=stat>'+pnl(s.pnl)+'</div><div class=small>Hypothetical $100 positions</div></div>';document.getElementById('ledger').innerHTML=s.trades.map(t=>'<tr><td>'+t.asset+'</td><td>'+t.setup+'</td><td>'+t.direction+'</td><td>'+cash(t.entry)+'</td><td>'+cash(t.exit)+'</td><td>'+t.status+'</td><td>'+pnl(t.pnl)+'</td></tr>').join('')}catch(e){console.log(e)}}go();setInterval(go,2000)</script></body></html>"
+].join("")); });
+
+app.get("/api/kalshi/crypto-markets", async (req, res) => {
+  try {
+    const raw = await kalshi.request("/markets?limit=100&status=open");
+    const rows = raw.markets || [];
+    const matches = rows.filter(m => {
+      const s = ((m.ticker || "") + " " + (m.title || "") + " " + (m.subtitle || "")).toUpperCase();
+      return /(BTC|BITCOIN|ETH|ETHER|XRP|RIPPLE|SOL|SOLANA|DOGE|DOGECOIN)/.test(s) && /(15M|15 MIN|15-MIN|15 MINUTE)/.test(s);
+    });
+    res.set("Cache-Control", "no-store");
+    res.json({ markets: matches.map(m => ({ ticker:m.ticker, title:m.title, subtitle:m.subtitle, status:m.status, close_time:m.close_time, yes_bid_dollars:m.yes_bid_dollars, yes_ask_dollars:m.yes_ask_dollars, no_bid_dollars:m.no_bid_dollars, no_ask_dollars:m.no_ask_dollars })), scanned:rows.length, note:"Only first 100 open markets scanned; confirm each contract's rules and settlement source before use." });
+  } catch (e) {
+    res.status(e.status || 502).json({ error:e.message, code:e.code || "MARKET_DISCOVERY_FAILED" });
+  }
+});
+
+app.get("/api/kalshi/status", (req, res) => {
+  const c = kalshi.config(); res.set("Cache-Control", "no-store");
+  res.json({ provider:"Kalshi", mode:c.mode, credentialsConfigured:kalshi.credentialsReady(), liveOrderSubmission:false, executionMode:"READ_ONLY_AND_DRY_RUN" });
+});
+app.post("/api/kalshi/test", async (req, res) => {
+  const expected=process.env.STRIKELINE_CONTROL_TOKEN||""; const supplied=req.get("x-strikeline-control-token")||"";
+  const expectedBytes=Buffer.from(expected); const suppliedBytes=Buffer.from(supplied);
+  if (!expected || suppliedBytes.length!==expectedBytes.length || !require("crypto").timingSafeEqual(suppliedBytes,expectedBytes)) return res.status(401).json({connected:false,error:"Control token missing or invalid"});
+  try { const s=await kalshi.getAccountSnapshot(); res.set("Cache-Control","no-store"); res.json({connected:true,mode:kalshi.config().mode,balanceRead:true,positionsRead:true,ordersRead:true,positionRows:(s.positions.market_positions||[]).length,orderRows:(s.orders.orders||[]).length,liveOrderSubmission:false}); }
+  catch(e) {
+    const rawMessage = e && e.message !== undefined ? e.message : e;
+    const message = typeof rawMessage === "string"
+      ? rawMessage
+      : rawMessage && typeof rawMessage === "object"
+        ? (rawMessage.message || rawMessage.error || JSON.stringify(rawMessage))
+        : String(rawMessage || "Unknown Kalshi connection error");
+    res.status(e && e.status || 502).json({
+      connected: false,
+      error: String(message),
+      code: e && e.code || "KALSHI_CONNECTION_FAILED"
+    });
+  }
+});
+// Intentionally no order-create endpoint: live order submission is disabled.
 
 app.listen(PORT, () => {
-  console.log("STRIKELINE Blackout terminal online on " + PORT);
+  console.log("STRIKELINE V4 online on " + PORT + " · commodity provider: " + (process.env.COMMODITY_API_KEY ? "CommodityPriceAPI" : "API key missing"));
 });
