@@ -484,7 +484,7 @@ header{border-bottom:1px solid #29313b;padding:8px 0 19px;margin-bottom:24px}.br
 th{text-align:left;color:#aeb9c5;letter-spacing:1px;padding:12px 8px;border-bottom:1px solid #303a46}td{padding:12px 8px;border-bottom:1px solid #29313b;color:#d8e0e8}
 .footer{color:#8995a1;font-size:10px;line-height:1.8;margin:25px 0}
 .gate{display:flex;gap:7px;align-items:center;font-size:11px;line-height:1.5;color:#aeb8c2}.gate .pass{color:#35d08d;font-weight:800}.gate .fail{color:#ff626b;font-weight:800}
-.lock{display:inline-flex;align-items:center;gap:7px;padding:8px 11px;border-radius:8px;font-size:11px;font-weight:800;letter-spacing:.7px;margin-top:12px}
+.flip-meter{height:10px;background:#303a46;border:1px solid #46515e;border-radius:99px;overflow:hidden;margin:7px 0 12px}.flip-fill{height:100%;transition:width .25s ease;border-radius:99px}.lock{display:inline-flex;align-items:center;gap:7px;padding:8px 11px;border-radius:8px;font-size:11px;font-weight:800;letter-spacing:.7px;margin-top:12px}
 .locked{background:#123a2b;color:#52e3a4;border:1px solid #237b58}.unlocked{background:#3b2025;color:#ff7a82;border:1px solid #85414a}
 </style>
 </head>
@@ -572,11 +572,11 @@ function renderMarkets(data){
   return `<div class="card"><div class="name">${asset} · ${a.setup||"COLLECTING DATA"}</div>
    <div class="signal ${cls}">${a.direction||"WAIT"}</div><div class="score">TECHNICAL SCORE: ${a.score||0}/100 · HEURISTIC, NOT WIN PROBABILITY</div>
    <div class="small" style="display:flex;justify-content:space-between;margin-top:12px"><span>ESTIMATED FLIP RISK</span><b>${flipRisk}%</b></div>
-   <div style="height:9px;background:#303a46;border-radius:99px;overflow:hidden;margin:7px 0 12px"><div style="height:100%;width:${flipRisk}%;background:${flipColor};border-radius:99px"></div></div>
+   <div class="flip-meter" role="meter" aria-label="Estimated flip risk" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${flipRisk}"><div class="flip-fill" style="width:${flipRisk}%;background:${flipColor}"></div></div>
    <div class="small">KALSHI BUY PRICE: ${ask===null||ask===undefined?"—":"$"+ask.toFixed(2)} · SPREAD: ${spread===null?"—":(spread*100).toFixed(1)+"¢"}</div>
    <div class="reason">${gates.map(([label,ok])=>'<div class="gate"><span class="'+(ok?"pass":"fail")+'">'+(ok?"✓":"✕")+'</span><span>'+label+'</span></div>').join("")}</div>
    <div class="lock ${unlocked?"locked":"unlocked"}">${unlocked?"🔒 LOCKED SETUP":"✕ LOCK NOT QUALIFIED"}</div>
-   <div class="small" style="margin-top:8px">${unlocked?"All qualification checks pass. A lock is not a guarantee.":"At least one qualification check failed. Do not treat this as a locked setup."}</div></div>`;
+   <div class="small" style="margin-top:8px">${unlocked?"All qualification checks pass. 🔒 Lock is a filter, not a guarantee.":"At least one qualification check failed. Do not treat this as a locked setup."}</div></div>`;
  }).join("");
 }
 async function refreshKalshiGate(){try{const r=await fetch("/api/kalshi/markets",{cache:"no-store"});const d=await r.json();latestKalshiMarkets=r.ok?(d.markets||[]):[];}catch(e){latestKalshiMarkets=[];}}
