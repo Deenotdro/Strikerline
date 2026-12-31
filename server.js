@@ -1,5 +1,6 @@
 
 const express = require("express");
+const learner = require("./learning");
 const app = express();
 const PORT = process.env.PORT || 10000;
 
@@ -104,8 +105,9 @@ function createProofTrade(asset, analysis) {
   const price = market[asset].price;
   if (!price || price <= 0) return;
 
-  proof.unshift({
-    id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  const trade = {
+    id,
     asset,
     setup: analysis.setup,
     direction: analysis.direction,
@@ -116,8 +118,11 @@ function createProofTrade(asset, analysis) {
     returnPct: null,
     createdAt: Date.now(),
     expiresAt: Date.now() + HOLD_TIME,
-    status: "OPEN"
-  });
+    status: "OPEN",
+    flipRisk: analysis.flipRisk
+  };
+  proof.unshift(trade);
+  learner.recordSignal(trade);
 
   if (proof.length > 1000) proof.pop();
 }
@@ -280,6 +285,10 @@ function analyze(asset) {
     reasons = downReasons;
   }
 
+  const learningAdjustment = direction === "WAIT" ? 0 :
+    learner.getAdjustment(asset, setup, direction);
+  score = Math.max(0, Math.min(99, score + learningAdjustment));
+
   // Estimated reversal risk is a heuristic based on opposing reversal evidence.
   // It is not a calibrated probability or a guarantee.
   const opposingEvidence = direction === "BUY" ? flipDown :
@@ -292,6 +301,7 @@ function analyze(asset) {
     setup,
     score,
     flipRisk,
+    learningAdjustment,
     lockCandidate: direction !== "WAIT" && score >= 85 && flipRisk <= 25,
     rsi: Number(currentRSI.toFixed(1)),
     ema9: Number(fast.toFixed(4)),
@@ -337,6 +347,7 @@ function resolveProofTrades() {
     trade.status = trade.pnl > 0 ? "WIN" :
       trade.pnl < 0 ? "LOSS" : "FLAT";
     trade.resolvedAt = now;
+    learner.resolveSignal(trade.id, trade.status, trade.pnl);
   }
 }
 
@@ -437,6 +448,11 @@ app.get("/api/proof", (req, res) => {
   });
 });
 
+app.get("/api/learning", (req, res) => {
+  res.set("Cache-Control", "no-store");
+  res.json(learner.getStats());
+});
+
 app.get("/api/health", (req, res) => {
   res.json({
     status: "online",
@@ -493,6 +509,9 @@ th{text-align:left;color:#aeb9c5;letter-spacing:1px;padding:12px 8px;border-bott
 <div class="section">03 / PROOF ENGINE</div>
 <div class="grid" id="stats"></div>
 
+<div class="section">ADAPTIVE LEARNING ENGINE</div>
+<div class="grid" id="learning"></div>
+
 <div class="section">PER-ASSET PERFORMANCE</div>
 <div class="grid" id="assets"></div>
 
@@ -520,6 +539,7 @@ th{text-align:left;color:#aeb9c5;letter-spacing:1px;padding:12px 8px;border-bott
 
 <div class="footer">
 STRIKELINE PAPER PROOF MODE · Hypothetical $100 position per signal.
+Adaptive learning adjusts signal scores only after 20 resolved outcomes per asset/setup/side; it does not change direction or place orders.
 Results are based on Coinbase spot prices, not Kalshi contract fills or settlement.
 Signal scores are heuristic scores, not win probabilities.
 History currently resets when the server restarts. No real-money orders are placed.
@@ -564,6 +584,8 @@ async function updateProof(){
  try{
   const response=await fetch("/api/proof",{cache:"no-store"});
   const data=await response.json();
+  const learningResponse=await fetch("/api/learning",{cache:"no-store"});
+  const learning=await learningResponse.json();
   const s=data.stats;
 
   document.getElementById("stats").innerHTML=\`
@@ -572,6 +594,12 @@ async function updateProof(){
    <div class="card"><div class="name">SIMULATED P&L</div><div class="stat \${s.pnl>=0?"good":"bad"}">\${dollars(s.pnl)}</div><div class="small">Hypothetical $100 positions</div></div>
    <div class="card"><div class="name">MAX DRAWDOWN</div><div class="stat">\${s.maxDrawdown}%</div><div class="small">Based on resolved paper results</div></div>
   \`;
+
+  document.getElementById("learning").innerHTML=\`
+   <div class="card"><div class="name">LEARNING STATUS</div><div class="stat">${learning.resolved||0}</div><div class="small">Resolved outcomes used · ${learning.open||0} pending</div></div>
+   <div class="card"><div class="name">MINIMUM SAMPLE</div><div class="stat">${learning.minimumSamplesPerGroup||20}</div><div class="small">Resolved outcomes per asset/setup/side before score adjustment</div></div>
+   <div class="card"><div class="name">MAX ADJUSTMENT</div><div class="stat">±${learning.maxScoreAdjustment||8}</div><div class="small">Score points · direction is never changed by learning</div></div>
+   <div class="card"><div class="name">LEARNING MODEL</div><div class="stat">ADAPTIVE</div><div class="small">Learns from paper outcomes; small samples do not influence scoring</div></div>\`;
 
   document.getElementById("assets").innerHTML=Object.entries(s.byAsset).map(([asset,a])=>\`
    <div class="card">
