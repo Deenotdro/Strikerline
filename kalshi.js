@@ -1,7 +1,7 @@
 const crypto = require("crypto");
 
-const PROD_BASE = "https://external-api.kalshi.com/trade-api/v2";
-const DEMO_BASE = "https://external-api.demo.kalshi.co/trade-api/v2";
+const PROD_BASE = "https://external-api-read.kalshi.com/trade-api/v2";
+const DEMO_BASE = "https://external-api-read.demo.kalshi.co/trade-api/v2";
 
 function getConfig() {
   const keyId = process.env.KALSHI_API_KEY_ID;
@@ -71,6 +71,159 @@ async function request(method, path) {
 function attachKalshiRoutes(app) {
   let cached = { checkedAt: 0, result: null };
   let inFlight = null;
+
+
+  // Public Kalshi market data: this is separate from Coinbase spot pricing.
+  let marketCache = { checkedAt: 0, markets: null };
+  let marketFetch = null;
+
+  async function loadKalshiCryptoMarkets() {
+    if (marketCache.markets && Date.now() - marketCache.checkedAt < 1500) {
+      return marketCache.markets;
+    }
+    if (!marketFetch) {
+      marketFetch = (async () => {
+        const all = [];
+        let cursor = "";
+        for (let page = 0; page < 3; page++) {
+          const query = new URLSearchParams({ status: "open", limit: "1000" });
+          if (cursor) query.set("cursor", cursor);
+          const response = await fetch(PROD_BASE + "/markets?" + query.toString(), {
+            headers: { Accept: "application/json", "User-Agent": "STRIKELINE/4.0" },
+            signal: AbortSignal.timeout(10000)
+          });
+          if (!response.ok) throw new Error("Kalshi market feed returned HTTP " + response.status);
+          const body = await response.json();
+          all.push(...(body.markets || []));
+          cursor = body.cursor || "";
+          if (!cursor) break;
+        }
+
+        const assets = [
+          { symbol: "BTC", names: ["bitcoin", "btc"] },
+          { symbol: "ETH", names: ["ethereum", "ether", "eth"] },
+          { symbol: "XRP", names: ["xrp", "ripple"] },
+          { symbol: "SOL", names: ["solana", "sol"] },
+          { symbol: "DOGE", names: ["dogecoin", "doge"] },
+          { symbol: "BNB", names: ["bnb", "binance coin"] },
+          { symbol: "HYPE", names: ["hyperliquid", "hype"] }
+        ];
+        const candidates = all.map(m => {
+          const text = [m.ticker, m.event_ticker, m.title, m.subtitle].filter(Boolean).join(" ").toLowerCase();
+          const asset = assets.find(a => a.names.some(n =>
+            n.length <= 3 ? new RegExp("(^|[^a-z])" + n + "([^a-z]|$)", "i").test(text) : text.includes(n)
+          ));
+          if (!asset) return null;
+          const start = Date.parse(m.open_time || m.created_time || "");
+          const end = Date.parse(m.close_time || "");
+          const durationMinutes = Number.isFinite(start) && Number.isFinite(end) ? (end - start) / 60000 : null;
+          const explicit15m = /15\\s*(m|min|minute)|15m/i.test(text);
+          const is15m = explicit15m || (durationMinutes !== null && durationMinutes >= 12 && durationMinutes <= 18);
+          if (!is15m || m.status !== "active") return null;
+
+          const num = value => value === undefined || value === null || value === "" ? null : Number(value);
+          const yesBid = num(m.yes_bid_dollars);
+          const yesAsk = num(m.yes_ask_dollars);
+          const noBid = num(m.no_bid_dollars);
+          const noAsk = num(m.no_ask_dollars);
+          return {
+            asset: asset.symbol,
+            ticker: m.ticker,
+            eventTicker: m.event_ticker || null,
+            title: m.title || m.subtitle || m.ticker,
+            status: m.status,
+            yesBid,
+            yesAsk: yesAsk !== null ? yesAsk : (noBid !== null ? 1 - noBid : null),
+            noBid,
+            noAsk: noAsk !== null ? noAsk : (yesBid !== null ? 1 - yesBid : null),
+            last: num(m.last_price_dollars),
+            closeTime: m.close_time || null,
+            updatedTime: m.updated_time || null,
+            volume24h: num(m.volume_24h_fp),
+            fetchedAt: Date.now()
+          };
+        }).filter(Boolean).sort((a, b) => {
+          const aClose = Date.parse(a.closeTime || "") || Infinity;
+          const bClose = Date.parse(b.closeTime || "") || Infinity;
+          return aClose - bClose;
+        }).slice(0, 100);
+
+        marketCache = { checkedAt: Date.now(), markets: candidates };
+        return candidates;
+      })().finally(() => { marketFetch = null; });
+    }
+    return marketFetch;
+  }
+
+  app.get("/api/kalshi/markets", async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      const markets = await loadKalshiCryptoMarkets();
+      const asset = String(req.query.asset || "").toUpperCase();
+      res.json({
+        provider: "Kalshi",
+        environment: "production",
+        source: "Kalshi Trade API public market data",
+        refreshedAt: new Date().toISOString(),
+        count: asset ? markets.filter(m => m.asset === asset).length : markets.length,
+        markets: asset ? markets.filter(m => m.asset === asset) : markets
+      });
+    } catch (error) {
+      res.status(502).json({
+        provider: "Kalshi",
+        error: error.message || "Kalshi market data unavailable",
+        markets: [],
+        refreshedAt: new Date().toISOString()
+      });
+    }
+  });
+
+  app.get("/kalshi", (req, res) => {
+    res.set("Cache-Control", "no-store");
+    res.type("html").send(String.raw\`<!doctype html>
+<html lang="en"><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>STRIKELINE | Kalshi Prices</title>
+<style>
+*{box-sizing:border-box}body{margin:0;padding:18px;background:#090909;color:#eee9df;font-family:Arial,sans-serif}
+header{border-bottom:1px solid #49351e;padding:8px 0 18px;margin-bottom:20px}.brand{font:32px Georgia,serif;letter-spacing:5px;color:#d8b77a}
+.sub{font-size:10px;letter-spacing:2px;color:#998b73;margin-top:7px}.status{font-size:11px;color:#c8a66a;margin-top:14px}
+h2{font:17px Georgia,serif;color:#d8b77a;letter-spacing:2px;margin:24px 0 12px}
+.filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}button{background:#171717;border:1px solid #49351e;color:#d8c7a8;padding:10px 14px;border-radius:7px}button.active{background:#49351e;color:white}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.card{background:linear-gradient(145deg,#171717,#101010);border:1px solid #49351e;border-radius:8px;padding:15px;min-width:0}
+.asset{font-size:11px;letter-spacing:2px;color:#ad9872}.title{font-size:14px;line-height:1.45;margin:10px 0;color:#f1e8d8}
+.ticker{font-size:10px;color:#8f8678;overflow-wrap:anywhere}.prices{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}
+.quote{background:#0c0c0c;border:1px solid #29231b;padding:10px;border-radius:6px}.label{font-size:10px;color:#9e927f}.value{font-size:20px;font-weight:bold;margin-top:5px;color:#eee2ca}
+.last{margin-top:12px;font-size:12px;color:#c9b78e}.meta{font-size:10px;color:#887e6e;line-height:1.6;margin-top:8px}
+.empty{padding:20px;border:1px solid #49351e;border-radius:8px;color:#c9b78e;line-height:1.6}.foot{font-size:10px;color:#817766;line-height:1.7;margin-top:22px}
+</style></head><body>
+<header><div class="brand">STRIKELINE</div><div class="sub">KALSHI CONTRACT TERMINAL · PRODUCTION MARKET DATA</div><div class="status" id="status">CONNECTING TO KALSHI…</div></header>
+<h2>OPEN CRYPTO 15-MINUTE CONTRACTS</h2>
+<div class="filters" id="filters"></div><div id="markets" class="grid"><div class="empty">Loading current Kalshi contracts…</div></div>
+<div class="foot">Quotes are Kalshi contract prices in dollars per contract. YES ask / NO ask are the approximate buy-side prices; verify the order ticket in Kalshi before submitting. Market-list data may lag by several seconds. STRIKELINE does not place orders.</div>
+<script>
+let selected="ALL", latest=[];
+const assets=["ALL","BTC","ETH","XRP","SOL","DOGE","BNB","HYPE"];
+function fmt(v){return v===null||v===undefined||!Number.isFinite(Number(v))?"—":"$"+Number(v).toFixed(2)}
+function renderFilters(){document.getElementById("filters").innerHTML=assets.map(a=>'<button class="'+(selected===a?'active':'')+'" data-a="'+a+'">'+a+'</button>').join("");document.querySelectorAll("[data-a]").forEach(b=>b.addEventListener("click",()=>{selected=b.dataset.a;renderFilters();render()}))}
+function render(){
+ const list=selected==="ALL"?latest:latest.filter(m=>m.asset===selected);
+ const root=document.getElementById("markets");
+ if(!list.length){root.innerHTML='<div class="empty">No matching open 15-minute crypto contracts were returned by Kalshi right now. This is not a Coinbase fallback. Check again on the next refresh.</div>';return}
+ root.innerHTML=list.map(m=>'<article class="card"><div class="asset">'+m.asset+' · KALSHI · OPEN</div><div class="title">'+esc(m.title)+'</div><div class="ticker">'+esc(m.ticker)+'</div><div class="prices"><div class="quote"><div class="label">YES BID</div><div class="value">'+fmt(m.yesBid)+'</div></div><div class="quote"><div class="label">YES ASK · BUY YES</div><div class="value">'+fmt(m.yesAsk)+'</div></div><div class="quote"><div class="label">NO BID</div><div class="value">'+fmt(m.noBid)+'</div></div><div class="quote"><div class="label">NO ASK · BUY NO</div><div class="value">'+fmt(m.noAsk)+'</div></div></div><div class="last">LAST TRADE: '+fmt(m.last)+'</div><div class="meta">Closes: '+(m.closeTime?new Date(m.closeTime).toLocaleString():'—')+'<br>Quote refresh: '+new Date(m.fetchedAt).toLocaleTimeString()+'</div></article>').join("");
+}
+function esc(s){return String(s||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+async function refresh(){
+ try{
+  const r=await fetch("/api/kalshi/markets",{cache:"no-store"});const d=await r.json();
+  if(!r.ok)throw new Error(d.error||"Kalshi feed error");
+  latest=d.markets||[];
+  document.getElementById("status").textContent="KALSHI CONNECTED · "+latest.length+" MATCHING OPEN CONTRACTS · UPDATED "+new Date(d.refreshedAt).toLocaleTimeString();
+  render();
+ }catch(e){document.getElementById("status").textContent="KALSHI MARKET FEED ERROR · "+e.message}
+}
+renderFilters();refresh();setInterval(refresh,2000);
+</script></body></html>\`);
+  });
 
   app.get("/api/kalshi/status", async (req, res) => {
     res.set("Cache-Control", "no-store");
