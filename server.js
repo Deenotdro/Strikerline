@@ -56,12 +56,19 @@ async function updateCandles(asset) {
     if (!result || !result.timestamp || !result.indicators || !result.indicators.quote || !result.indicators.quote[0]) throw new Error("Commodity reference feed returned no candles");
     const q = result.indicators.quote[0];
     market[asset].candles = result.timestamp.map((time, i) => ({
-      time: Number(time), low: Number(q.low && q.low[i]), high: Number(q.high && q.high[i]),
-      open: Number(q.open && q.open[i]), close: Number(q.close && q.close[i]), volume: Number(q.volume && q.volume[i] || 0)
+      time: Number(time),
+      low: q.low && q.low[i] != null ? Number(q.low[i]) : NaN,
+      high: q.high && q.high[i] != null ? Number(q.high[i]) : NaN,
+      open: q.open && q.open[i] != null ? Number(q.open[i]) : NaN,
+      close: q.close && q.close[i] != null ? Number(q.close[i]) : NaN,
+      volume: q.volume && q.volume[i] != null ? Number(q.volume[i]) : 0
     })).filter(c => [c.low,c.high,c.open,c.close].every(Number.isFinite)).slice(-100);
     const last = market[asset].candles[market[asset].candles.length - 1];
-    if (last) { market[asset].price = last.close; market[asset].lastUpdate = Date.now(); }
-    market[asset].error = null;
+    if (last) {
+      market[asset].price = last.close;
+      market[asset].lastUpdate = last.time * 1000;
+      market[asset].error = Date.now() - market[asset].lastUpdate > 120000 ? "Commodity reference quote is over 2 minutes old" : null;
+    }
     analyze(asset);
     return;
   }
