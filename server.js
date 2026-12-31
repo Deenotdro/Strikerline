@@ -488,7 +488,8 @@ td{padding:12px 8px;border-bottom:1px solid #28221b;color:#d8d0c4}
  </div>
 </header>
 
-<div class="section">01 / LIVE MARKETS</div>
+<div class="section">01 / COINBASE SPOT REFERENCE</div>
+<div class="card"><div class="name">KALSHI CONTRACT PRICES</div><div class="small">Use the dedicated live Kalshi contract terminal for YES/NO bid, ask and last-trade prices.</div><p><a href="/kalshi" style="color:#d8b77a">OPEN KALSHI CONTRACT TERMINAL →</a></p></div>
 <div class="grid" id="markets"></div>
 
 <div class="section">02 / FLIP + RIDE HUNTER</div>
