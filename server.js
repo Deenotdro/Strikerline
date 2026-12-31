@@ -12,6 +12,31 @@ const ASSETS = [...CRYPTO_ASSETS, ...Object.keys(COMMODITY_SYMBOLS)];
 const YAHOO_CHART_BASES = ["https://query1.finance.yahoo.com/v8/finance/chart/","https://query2.finance.yahoo.com/v8/finance/chart/"];
 const commodityCache = new Map();
 const commodityInFlight = new Map();
+let commodityRateLimitedUntil = 0;
+let commodityRequestQueue = Promise.resolve();
+let commodityLastRequestAt = 0;
+const COMMODITY_CACHE_MS = 60000;
+const COMMODITY_MIN_REQUEST_GAP_MS = 2500;
+const COMMODITY_RATE_LIMIT_BACKOFF_MS = 60000;
+
+function wait(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
+async function queuedCommodityFetch(url) {
+  const task = commodityRequestQueue.then(async () => {
+    const now = Date.now();
+    if (now < commodityRateLimitedUntil) throw new Error("Commodity provider rate limited; retrying after cooldown");
+    const gap = COMMODITY_MIN_REQUEST_GAP_MS - (now - commodityLastRequestAt);
+    if (gap > 0) await wait(gap);
+    commodityLastRequestAt = Date.now();
+    try {
+      return await getJSON(url);
+    } catch (error) {
+      if (String(error.message).includes("429")) commodityRateLimitedUntil = Date.now() + COMMODITY_RATE_LIMIT_BACKOFF_MS;
+      throw error;
+    }
+  });
+  commodityRequestQueue = task.catch(() => {});
+  return task;
+}
 const BASE = "https://api.exchange.coinbase.com";
 const POSITION_SIZE = 100;
 const HOLD_TIME = 15 * 60 * 1000;
@@ -48,15 +73,19 @@ async function getJSON(url) {
 
 async function updateCommodityData(asset) {
   const cached = commodityCache.get(asset);
-  if (cached && Date.now() - cached.fetchedAt < 10000) return cached;
+  if (cached && Date.now() - cached.fetchedAt < COMMODITY_CACHE_MS) return cached;
   if (commodityInFlight.has(asset)) return commodityInFlight.get(asset);
   const task = (async () => {
+    if (Date.now() < commodityRateLimitedUntil) throw new Error("Commodity provider rate limited; retrying after cooldown");
     let payload = null, lastError = null;
-    for (const base of YAHOO_CHART_BASES) {
+    for (let i = 0; i < YAHOO_CHART_BASES.length; i++) {
       try {
-        payload = await getJSON(base + encodeURIComponent(COMMODITY_SYMBOLS[asset]) + "?range=5d&interval=1m&includePrePost=false");
+        payload = await queuedCommodityFetch(YAHOO_CHART_BASES[i] + encodeURIComponent(COMMODITY_SYMBOLS[asset]) + "?range=5d&interval=1m&includePrePost=false");
         break;
-      } catch (error) { lastError = error; }
+      } catch (error) {
+        lastError = error;
+        if (String(error.message).includes("429") || Date.now() < commodityRateLimitedUntil) break;
+      }
     }
     if (!payload) throw lastError || new Error("Commodity reference feed unavailable");
     const result = payload.chart && payload.chart.result && payload.chart.result[0];
@@ -436,6 +465,7 @@ async function refreshPrices() {
       await updatePrice(asset);
     } catch (error) {
       market[asset].error = error.message;
+      if (market[asset].price != null) market[asset].feedStatus = "LAST GOOD QUOTE · " + error.message;
     }
   }));
 
@@ -448,6 +478,7 @@ async function refreshCandles() {
       await updateCandles(asset);
     } catch (error) {
       market[asset].error = error.message;
+      if (market[asset].price != null) market[asset].feedStatus = "LAST GOOD QUOTE · " + error.message;
     }
   }));
 }
