@@ -446,35 +446,21 @@ app.get("/", (req, res) => {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>STRIKELINE | Private Market Terminal</title>
 <style>
-*{box-sizing:border-box}
-body{margin:0;background:#090909;color:#eee9df;font-family:Arial,sans-serif;padding:20px}
-header{border-bottom:1px solid #49351e;padding:8px 0 19px;margin-bottom:24px}
-.brand{font-family:Georgia,serif;font-size:32px;letter-spacing:5px;color:#d8b77a}
-.subtitle{font-size:10px;letter-spacing:3px;color:#89775c;margin-top:7px}
-.topline{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap}
-.live{font-size:10px;color:#c8a66a;letter-spacing:2px}
-.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#46c58a;margin-right:7px}
-.section{font-family:Georgia,serif;color:#d8b77a;letter-spacing:2px;font-size:17px;margin:27px 0 13px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:13px}
-.card{background:linear-gradient(145deg,#171717,#101010);border:1px solid #49351e;border-radius:8px;padding:17px;box-shadow:0 8px 24px #0008}
-.name{color:#ad9872;font-size:11px;letter-spacing:2px}
-.price{font-size:27px;font-weight:bold;margin:13px 0;color:#f1e8d8}
-.small{font-size:11px;color:#998f80;line-height:1.6}
-.signal{font-family:Georgia,serif;font-size:23px;font-weight:bold;margin:13px 0}
-.buy{color:#48c58a}
-.sell{color:#d74a48}
-.wait{color:#c7a45e}
-.score{font-size:11px;color:#c8b58f;margin:8px 0}
-.reason{font-size:11px;color:#b9b0a2;line-height:1.8;margin-top:10px}
-.stat{font-family:Georgia,serif;font-size:25px;color:#e0c38c;margin:10px 0}
-.tablewrap{overflow-x:auto}
-table{width:100%;border-collapse:collapse;min-width:580px;font-size:11px}
-th{text-align:left;color:#c8a66a;letter-spacing:1px;padding:12px 8px;border-bottom:1px solid #49351e}
-td{padding:12px 8px;border-bottom:1px solid #28221b;color:#d8d0c4}
-.good{color:#48c58a}
-.bad{color:#d74a48}
-.neutral{color:#c7a45e}
-.footer{color:#746b5d;font-size:10px;line-height:1.8;margin:25px 0}
+*{box-sizing:border-box}body{margin:0;background:#101318;color:#edf0f4;font-family:Inter,Arial,sans-serif;padding:20px}
+header{border-bottom:1px solid #29313b;padding:8px 0 19px;margin-bottom:24px}.brand{font-size:29px;font-weight:750;letter-spacing:3px;color:#f4f6f8}
+.subtitle,.name{font-size:10px;letter-spacing:1.7px;color:#9aa6b2;margin-top:7px}.topline{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap}
+.live{font-size:10px;color:#aeb9c5;letter-spacing:1px}.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#32c98b;margin-right:7px}
+.section{color:#d9e0e7;letter-spacing:1.5px;font-size:14px;font-weight:700;margin:27px 0 13px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:13px}.card{background:#191f27;border:1px solid #303a46;border-radius:12px;padding:17px;box-shadow:0 5px 18px #0002}
+.price{font-size:27px;font-weight:700;margin:13px 0;color:#f4f6f8}.small{font-size:11px;color:#9ba7b3;line-height:1.6}
+.signal{font-size:22px;font-weight:750;margin:13px 0}.buy,.good{color:#35d08d}.sell,.bad{color:#ff626b}.wait,.neutral{color:#e6b85c}
+.score{font-size:11px;color:#b7c1cb;margin:8px 0}.reason{font-size:11px;color:#aeb8c2;line-height:1.8;margin-top:10px}
+.stat{font-size:25px;font-weight:700;color:#edf2f6;margin:10px 0}.tablewrap{overflow-x:auto}table{width:100%;border-collapse:collapse;min-width:580px;font-size:11px}
+th{text-align:left;color:#aeb9c5;letter-spacing:1px;padding:12px 8px;border-bottom:1px solid #303a46}td{padding:12px 8px;border-bottom:1px solid #29313b;color:#d8e0e8}
+.footer{color:#8995a1;font-size:10px;line-height:1.8;margin:25px 0}
+.gate{display:flex;gap:7px;align-items:center;font-size:11px;line-height:1.5;color:#aeb8c2}.gate .pass{color:#35d08d;font-weight:800}.gate .fail{color:#ff626b;font-weight:800}
+.lock{display:inline-flex;align-items:center;gap:7px;padding:8px 11px;border-radius:8px;font-size:11px;font-weight:800;letter-spacing:.7px;margin-top:12px}
+.locked{background:#123a2b;color:#52e3a4;border:1px solid #237b58}.unlocked{background:#3b2025;color:#ff7a82;border:1px solid #85414a}
 </style>
 </head>
 <body>
@@ -539,28 +525,28 @@ function dollars(n){
  if(n===null||n===undefined)return "--";
  return (n>=0?"+":"-")+"$"+Math.abs(n).toFixed(2);
 }
+let latestKalshiMarkets=[];
 function renderMarkets(data){
- document.getElementById("markets").innerHTML=Object.entries(data).map(([asset,m])=>\`
- <div class="card">
-  <div class="name">\${asset} / USD</div>
-  <div class="price">\${money(m.price)}</div>
-  <div class="small">Updated: \${m.lastUpdate?new Date(m.lastUpdate).toLocaleTimeString():"--"}</div>
-  <div class="small">\${m.error?"Feed issue: "+m.error:"Live price feed"}</div>
- </div>\`).join("");
-
+ document.getElementById("markets").innerHTML=Object.entries(data).map(([asset,m])=>`
+ <div class="card"><div class="name">${asset} / USD · SPOT REFERENCE</div><div class="price">${money(m.price)}</div>
+ <div class="small">Updated: ${m.lastUpdate?new Date(m.lastUpdate).toLocaleTimeString():"--"}</div><div class="small">${m.error?"Feed issue: "+m.error:"Coinbase reference feed"}</div></div>`).join("");
  document.getElementById("signals").innerHTML=Object.entries(data).map(([asset,m])=>{
-  const a=m.analysis||{};
-  const cls=a.direction==="BUY"?"buy":a.direction==="SELL"?"sell":"wait";
-  return \`
-  <div class="card">
-   <div class="name">\${asset} · \${a.setup||"COLLECTING DATA"}</div>
-   <div class="signal \${cls}">\${a.direction||"WAIT"}</div>
-   <div class="score">SIGNAL SCORE: \${a.score||0}/100</div>
-   <div class="small">RSI: \${a.rsi??"--"}</div>
-   <div class="reason">\${(a.reasons||["Waiting for analysis"]).map(x=>"• "+x).join("<br>")}</div>
-  </div>\`;
+  const a=m.analysis||{}, cls=a.direction==="BUY"?"buy":a.direction==="SELL"?"sell":"wait";
+  const contract=latestKalshiMarkets.filter(x=>x.asset===asset).sort((x,y)=>(Date.parse(x.closeTime)||Infinity)-(Date.parse(y.closeTime)||Infinity))[0];
+  const ask=a.direction==="BUY"?contract?.yesAsk:a.direction==="SELL"?contract?.noAsk:null;
+  const bid=a.direction==="BUY"?contract?.yesBid:a.direction==="SELL"?contract?.noBid:null;
+  const spread=ask!==null&&ask!==undefined&&bid!==null&&bid!==undefined?ask-bid:null;
+  const gates=[["Signal detected",a.direction==="BUY"||a.direction==="SELL"],["Signal score ≥ 80",Number(a.score)>=80],["Open Kalshi contract found",!!contract],["Buy quote available",ask!==null&&ask!==undefined],["Spread ≤ 5¢",spread!==null&&spread>=0&&spread<=0.05]];
+  const unlocked=gates.every(g=>g[1]);
+  return `<div class="card"><div class="name">${asset} · ${a.setup||"COLLECTING DATA"}</div>
+   <div class="signal ${cls}">${a.direction||"WAIT"}</div><div class="score">TECHNICAL SCORE: ${a.score||0}/100 · NOT A WIN PROBABILITY</div>
+   <div class="small">KALSHI BUY PRICE: ${ask===null||ask===undefined?"—":"$"+ask.toFixed(2)} · SPREAD: ${spread===null?"—":(spread*100).toFixed(1)+"¢"}</div>
+   <div class="reason">${gates.map(([label,ok])=>'<div class="gate"><span class="'+(ok?"pass":"fail")+'">'+(ok?"✓":"✕")+'</span><span>'+label+'</span></div>').join("")}</div>
+   <div class="lock ${unlocked?"locked":"unlocked"}">${unlocked?"🔒 HIGH-CONFIDENCE SETUP":"✕ LOCK NOT QUALIFIED"}</div>
+   <div class="small" style="margin-top:8px">${unlocked?"All displayed checks pass. This is not a guarantee.":"At least one requirement is not met. No qualified setup."}</div></div>`;
  }).join("");
 }
+async function refreshKalshiGate(){try{const r=await fetch("/api/kalshi/markets",{cache:"no-store"});const d=await r.json();latestKalshiMarkets=r.ok?(d.markets||[]):[];}catch(e){latestKalshiMarkets=[];}}
 async function updateProof(){
  try{
   const response=await fetch("/api/proof",{cache:"no-store"});
@@ -612,9 +598,11 @@ function clock(){
   String(left%60).padStart(2,"0");
 }
 update();
+refreshKalshiGate();
 updateProof();
 clock();
 setInterval(update,2000);
+setInterval(refreshKalshiGate,2000);
 setInterval(updateProof,5000);
 setInterval(clock,1000);
 </script>
@@ -625,5 +613,5 @@ setInterval(clock,1000);
 require("./kalshi").attachKalshiRoutes(app);
 
 app.listen(PORT, () => {
-  console.log("STRIKELINE SCARFACE EDITION online on " + PORT);
+  console.log("STRIKELINE clean market terminal online on " + PORT);
 });
