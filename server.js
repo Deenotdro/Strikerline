@@ -574,8 +574,8 @@ function dollars(n){
 let latestKalshiMarkets=[];
 function renderMarkets(data){
  document.getElementById("markets").innerHTML=Object.entries(data).map(([asset,m])=>\`
- <div class="card"><div class="name">${asset} / USD · SPOT REFERENCE</div><div class="price">${money(m.price)}</div>
- <div class="small">Updated: ${m.lastUpdate?new Date(m.lastUpdate).toLocaleTimeString():"--"}</div><div class="small">${m.error?"Feed issue: "+m.error:"Coinbase reference feed"}</div></div>\`).join("");
+ <div class="card"><div class="name">\${asset} / USD · SPOT REFERENCE</div><div class="price">\${money(m.price)}</div>
+ <div class="small">Updated: \${m.lastUpdate?new Date(m.lastUpdate).toLocaleTimeString():"--"}</div><div class="small">\${m.error?"Feed issue: "+m.error:"Coinbase reference feed"}</div></div>\`).join("");
  document.getElementById("signals").innerHTML=Object.entries(data).map(([asset,m])=>{
   const a=m.analysis||{}, cls=a.direction==="BUY"?"buy":a.direction==="SELL"?"sell":"wait";
   const contract=latestKalshiMarkets.filter(x=>x.asset===asset).sort((x,y)=>(Date.parse(x.closeTime)||Infinity)-(Date.parse(y.closeTime)||Infinity))[0];
@@ -586,14 +586,14 @@ function renderMarkets(data){
   const unlocked=gates.every(g=>g[1]);
   const flipRisk=Number.isFinite(Number(a.flipRisk))?Math.max(0,Math.min(100,Number(a.flipRisk))):50;
   const flipColor=flipRisk<=25?"#16A34A":flipRisk<50?"#D97706":"#DC2626";
-  return \`<div class="card"><div class="name">${asset} · ${a.setup==="FLIP UP"?"REVERSAL UP":a.setup==="FLIP DOWN"?"REVERSAL DOWN":a.setup==="RIDE UP"?"TREND UP":a.setup==="RIDE DOWN"?"TREND DOWN":a.setup||"GETTING DATA"}</div>
-   <div class="signal ${cls}">${a.direction||"WAIT"}</div><div class="score">SIGNAL STRENGTH: ${a.score||0}/100 · NOT A WIN GUARANTEE</div>
-   <div class="small" style="display:flex;justify-content:space-between;margin-top:12px"><span>FLIP RISK (ESTIMATE)</span><b>${flipRisk}%</b></div>
-   <div class="flip-meter" role="meter" aria-label="Estimated flip risk" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${flipRisk}"><div class="flip-fill" style="width:${flipRisk}%;background:${flipColor}"></div></div>
-   <div class="small">KALSHI ENTRY PRICE: ${ask===null||ask===undefined?"—":"$"+ask.toFixed(2)} · PRICE GAP: ${spread===null?"—":(spread*100).toFixed(1)+"¢"}</div>
-   <div class="reason">${gates.map(([label,ok])=>'<div class="gate"><span class="'+(ok?"pass":"fail")+'">'+(ok?"✓":"✕")+'</span><span>'+label+'</span></div>').join("")}</div>
-   <div class="lock ${unlocked?"locked":"unlocked"}">${unlocked?"🔒 STRONG SETUP — ALL CHECKS PASS":"🔓 NO LOCK — CHECKS NOT MET"}</div>
-   <div class="small" style="margin-top:8px">${unlocked?"Every safety check passed. Still not a guaranteed win.":"One or more checks failed. Wait for a cleaner setup."}</div></div>\`;
+  return \`<div class="card"><div class="name">\${asset} · \${a.setup==="FLIP UP"?"REVERSAL UP":a.setup==="FLIP DOWN"?"REVERSAL DOWN":a.setup==="RIDE UP"?"TREND UP":a.setup==="RIDE DOWN"?"TREND DOWN":a.setup||"GETTING DATA"}</div>
+   <div class="signal \${cls}">\${a.direction||"WAIT"}</div><div class="score">SIGNAL STRENGTH: \${a.score||0}/100 · NOT A WIN GUARANTEE</div>
+   <div class="small" style="display:flex;justify-content:space-between;margin-top:12px"><span>FLIP RISK (ESTIMATE)</span><b>\${flipRisk}%</b></div>
+   <div class="flip-meter" role="meter" aria-label="Estimated flip risk" aria-valuemin="0" aria-valuemax="100" aria-valuenow="\${flipRisk}"><div class="flip-fill" style="width:\${flipRisk}%;background:\${flipColor}"></div></div>
+   <div class="small">KALSHI ENTRY PRICE: \${ask===null||ask===undefined?"—":"$"+ask.toFixed(2)} · PRICE GAP: \${spread===null?"—":(spread*100).toFixed(1)+"¢"}</div>
+   <div class="reason">\${gates.map(([label,ok])=>'<div class="gate"><span class="'+(ok?"pass":"fail")+'">'+(ok?"✓":"✕")+'</span><span>'+label+'</span></div>').join("")}</div>
+   <div class="lock \${unlocked?"locked":"unlocked"}">\${unlocked?"🔒 STRONG SETUP — ALL CHECKS PASS":"🔓 NO LOCK — CHECKS NOT MET"}</div>
+   <div class="small" style="margin-top:8px">\${unlocked?"Every safety check passed. Still not a guaranteed win.":"One or more checks failed. Wait for a cleaner setup."}</div></div>\`;
  }).join("");
 }
 async function refreshKalshiGate(){try{const r=await fetch("/api/kalshi/markets",{cache:"no-store"});const d=await r.json();latestKalshiMarkets=r.ok?(d.markets||[]):[];}catch(e){latestKalshiMarkets=[];}}
