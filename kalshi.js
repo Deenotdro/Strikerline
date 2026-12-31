@@ -117,7 +117,7 @@ function attachKalshiRoutes(app) {
           const start = Date.parse(m.open_time || m.created_time || "");
           const end = Date.parse(m.close_time || "");
           const durationMinutes = Number.isFinite(start) && Number.isFinite(end) ? (end - start) / 60000 : null;
-          const explicit15m = /15\\s*(m|min|minute)|15m/i.test(text);
+          const explicit15m = /15\s*(m|min|minute)|15m/i.test(text);
           const is15m = explicit15m || (durationMinutes !== null && durationMinutes >= 12 && durationMinutes <= 18);
           if (!is15m || m.status !== "active") return null;
 
@@ -180,7 +180,7 @@ function attachKalshiRoutes(app) {
 
   app.get("/kalshi", (req, res) => {
     res.set("Cache-Control", "no-store");
-    res.type("html").send(String.raw\`<!doctype html>
+    res.type("html").send(String.raw`<!doctype html>
 <html lang="en"><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>STRIKELINE | Kalshi Prices</title>
 <style>
 *{box-sizing:border-box}body{margin:0;padding:18px;background:#090909;color:#eee9df;font-family:Arial,sans-serif}
@@ -222,7 +222,7 @@ async function refresh(){
  }catch(e){document.getElementById("status").textContent="KALSHI MARKET FEED ERROR · "+e.message}
 }
 renderFilters();refresh();setInterval(refresh,2000);
-</script></body></html>\`);
+</script></body></html>`);
   });
 
   app.get("/api/kalshi/status", async (req, res) => {
