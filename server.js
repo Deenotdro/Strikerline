@@ -469,23 +469,40 @@ app.get("/", (req, res) => {
 <html>
 <head>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>STRIKELINE | Private Market Terminal</title>
+<title>STRIKELINE | Blackout Market Terminal</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#101318;color:#edf0f4;font-family:Inter,Arial,sans-serif;padding:20px}
-header{border-bottom:1px solid #29313b;padding:8px 0 19px;margin-bottom:24px}.brand{font-size:29px;font-weight:750;letter-spacing:3px;color:#f4f6f8}
-.subtitle,.name{font-size:10px;letter-spacing:1.7px;color:#9aa6b2;margin-top:7px}.topline{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap}
-.live{font-size:10px;color:#aeb9c5;letter-spacing:1px}.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#32c98b;margin-right:7px}
-.section{color:#d9e0e7;letter-spacing:1.5px;font-size:14px;font-weight:700;margin:27px 0 13px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:13px}.card{background:#191f27;border:1px solid #303a46;border-radius:12px;padding:17px;box-shadow:0 5px 18px #0002}
-.price{font-size:27px;font-weight:700;margin:13px 0;color:#f4f6f8}.small{font-size:11px;color:#9ba7b3;line-height:1.6}
-.signal{font-size:22px;font-weight:750;margin:13px 0}.buy,.good{color:#35d08d}.sell,.bad{color:#ff626b}.wait,.neutral{color:#e6b85c}
-.score{font-size:11px;color:#b7c1cb;margin:8px 0}.reason{font-size:11px;color:#aeb8c2;line-height:1.8;margin-top:10px}
-.stat{font-size:25px;font-weight:700;color:#edf2f6;margin:10px 0}.tablewrap{overflow-x:auto}table{width:100%;border-collapse:collapse;min-width:580px;font-size:11px}
-th{text-align:left;color:#aeb9c5;letter-spacing:1px;padding:12px 8px;border-bottom:1px solid #303a46}td{padding:12px 8px;border-bottom:1px solid #29313b;color:#d8e0e8}
-.footer{color:#8995a1;font-size:10px;line-height:1.8;margin:25px 0}
-.gate{display:flex;gap:7px;align-items:center;font-size:11px;line-height:1.5;color:#aeb8c2}.gate .pass{color:#35d08d;font-weight:800}.gate .fail{color:#ff626b;font-weight:800}
-.flip-meter{height:10px;background:#303a46;border:1px solid #46515e;border-radius:99px;overflow:hidden;margin:7px 0 12px}.flip-fill{height:100%;transition:width .25s ease;border-radius:99px}.lock{display:inline-flex;align-items:center;gap:7px;padding:8px 11px;border-radius:8px;font-size:11px;font-weight:800;letter-spacing:.7px;margin-top:12px}
-.locked{background:#123a2b;color:#52e3a4;border:1px solid #237b58}.unlocked{background:#3b2025;color:#ff7a82;border:1px solid #85414a}
+*{box-sizing:border-box}
+:root{color-scheme:dark}
+body{margin:0;background:#090807;color:#f3eee8;font-family:Inter,Arial,sans-serif;padding:20px}
+header{border-bottom:1px solid #49301f;padding:8px 0 19px;margin-bottom:24px}
+.brand{font-size:29px;font-weight:800;letter-spacing:3px;color:#fff7ed}
+.subtitle,.name{font-size:10px;letter-spacing:1.7px;color:#b99a7d;margin-top:7px}
+.topline{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap}
+.live{font-size:10px;color:#c5ad98;letter-spacing:1px}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#f28c28;margin-right:7px;box-shadow:0 0 10px #f28c2866}
+.section{color:#f0b477;letter-spacing:1.5px;font-size:14px;font-weight:750;margin:27px 0 13px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:13px}
+.card{background:linear-gradient(145deg,#1b140f,#120e0b);border:1px solid #4b3020;border-radius:12px;padding:17px;box-shadow:0 7px 22px #0008}
+.price{font-size:27px;font-weight:750;margin:13px 0;color:#fff7ed}
+.small{font-size:11px;color:#bba895;line-height:1.6}
+.signal{font-size:22px;font-weight:800;margin:13px 0}
+.buy,.good{color:#56d69a}.sell,.bad{color:#ff6868}.wait,.neutral{color:#f2a34a}
+.score{font-size:11px;color:#d2b89e;margin:8px 0}
+.reason{font-size:11px;color:#c4ad98;line-height:1.8;margin-top:10px}
+.stat{font-size:25px;font-weight:750;color:#fff4e8;margin:10px 0}
+.tablewrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;min-width:580px;font-size:11px}
+th{text-align:left;color:#d4ad88;letter-spacing:1px;padding:12px 8px;border-bottom:1px solid #563824}
+td{padding:12px 8px;border-bottom:1px solid #352419;color:#eadbcd}
+.footer{color:#a58e79;font-size:10px;line-height:1.8;margin:25px 0}
+.gate{display:flex;gap:7px;align-items:center;font-size:11px;line-height:1.5;color:#d0bba8}
+.gate .pass{color:#56d69a;font-weight:900}.gate .fail{color:#ff6868;font-weight:900}
+.flip-meter{height:11px;background:#33251b;border:1px solid #6a442a;border-radius:99px;overflow:hidden;margin:7px 0 12px}
+.flip-fill{height:100%;transition:width .25s ease;border-radius:99px}
+.lock{display:inline-flex;align-items:center;gap:7px;padding:9px 12px;border-radius:8px;font-size:11px;font-weight:850;letter-spacing:.7px;margin-top:12px}
+.locked{background:#183328;color:#68e4aa;border:1px solid #39845e}
+.unlocked{background:#392318;color:#ffad5a;border:1px solid #a65c28}
+a{color:#f2a34a!important;text-decoration:none}a:hover{color:#ffd09a!important;text-decoration:underline}
 </style>
 </head>
 <body>
@@ -493,7 +510,7 @@ th{text-align:left;color:#aeb9c5;letter-spacing:1px;padding:12px 8px;border-bott
  <div class="topline">
   <div>
    <div class="brand">STRIKELINE</div>
-   <div class="subtitle">PRIVATE MARKET INTELLIGENCE</div>
+   <div class="subtitle">BLACKOUT MARKET INTELLIGENCE</div>
   </div>
   <div class="live"><span class="dot"></span>SYSTEM MONITORING</div>
  </div>
@@ -654,5 +671,5 @@ setInterval(clock,1000);
 require("./kalshi").attachKalshiRoutes(app);
 
 app.listen(PORT, () => {
-  console.log("STRIKELINE clean market terminal online on " + PORT);
+  console.log("STRIKELINE Blackout terminal online on " + PORT);
 });
