@@ -6,7 +6,7 @@ const PORT = process.env.PORT || 10000;
 
 app.use(express.json());
 
-const ASSETS = ["BTC", "ETH", "XRP"];
+const ASSETS = ["BTC", "ETH", "XRP", "SOL", "DOGE"];
 const BASE = "https://api.exchange.coinbase.com";
 const POSITION_SIZE = 100;
 const HOLD_TIME = 15 * 60 * 1000;
@@ -441,187 +441,8 @@ app.get("/api/health", (req, res) => {
 });
 
 app.get("/", (req, res) => {
-  res.send(`<!DOCTYPE html>
-<html>
-<head>
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>STRIKELINE | Private Market Terminal</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;background:#090909;color:#eee9df;font-family:Arial,sans-serif;padding:20px}
-header{border-bottom:1px solid #49351e;padding:8px 0 19px;margin-bottom:24px}
-.brand{font-family:Georgia,serif;font-size:32px;letter-spacing:5px;color:#d8b77a}
-.subtitle{font-size:10px;letter-spacing:3px;color:#89775c;margin-top:7px}
-.topline{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap}
-.live{font-size:10px;color:#c8a66a;letter-spacing:2px}
-.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#46c58a;margin-right:7px}
-.section{font-family:Georgia,serif;color:#d8b77a;letter-spacing:2px;font-size:17px;margin:27px 0 13px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:13px}
-.card{background:linear-gradient(145deg,#171717,#101010);border:1px solid #49351e;border-radius:8px;padding:17px;box-shadow:0 8px 24px #0008}
-.name{color:#ad9872;font-size:11px;letter-spacing:2px}
-.price{font-size:27px;font-weight:bold;margin:13px 0;color:#f1e8d8}
-.small{font-size:11px;color:#998f80;line-height:1.6}
-.signal{font-family:Georgia,serif;font-size:23px;font-weight:bold;margin:13px 0}
-.buy{color:#48c58a}
-.sell{color:#d74a48}
-.wait{color:#c7a45e}
-.score{font-size:11px;color:#c8b58f;margin:8px 0}
-.reason{font-size:11px;color:#b9b0a2;line-height:1.8;margin-top:10px}
-.stat{font-family:Georgia,serif;font-size:25px;color:#e0c38c;margin:10px 0}
-.tablewrap{overflow-x:auto}
-table{width:100%;border-collapse:collapse;min-width:580px;font-size:11px}
-th{text-align:left;color:#c8a66a;letter-spacing:1px;padding:12px 8px;border-bottom:1px solid #49351e}
-td{padding:12px 8px;border-bottom:1px solid #28221b;color:#d8d0c4}
-.good{color:#48c58a}
-.bad{color:#d74a48}
-.neutral{color:#c7a45e}
-.footer{color:#746b5d;font-size:10px;line-height:1.8;margin:25px 0}
-</style>
-</head>
-<body>
-<header>
- <div class="topline">
-  <div>
-   <div class="brand">STRIKELINE</div>
-   <div class="subtitle">PRIVATE MARKET INTELLIGENCE</div>
-  </div>
-  <div class="live"><span class="dot"></span>SYSTEM MONITORING</div>
- </div>
-</header>
-
-<div class="section">01 / LIVE MARKETS</div>
-<div class="grid" id="markets"></div>
-
-<div class="section">02 / FLIP + RIDE HUNTER</div>
-<div class="grid" id="signals"></div>
-
-<div class="section">03 / PROOF ENGINE</div>
-<div class="grid" id="stats"></div>
-
-<div class="section">PER-ASSET PERFORMANCE</div>
-<div class="grid" id="assets"></div>
-
-<div class="section">SIGNAL LEDGER / LAST 50</div>
-<div class="card tablewrap">
-<table>
-<thead>
-<tr>
-<th>ASSET</th><th>SETUP</th><th>SIDE</th>
-<th>ENTRY</th><th>EXIT</th><th>RESULT</th><th>P&L</th>
-</tr>
-</thead>
-<tbody id="history">
-<tr><td colspan="7">Waiting for signals...</td></tr>
-</tbody>
-</table>
-</div>
-
-<div class="section">15-MINUTE WINDOW</div>
-<div class="card">
- <div class="small">LOCAL CLOCK COUNTDOWN</div>
- <div class="stat" id="countdown">--:--</div>
- <div class="small">Display timer only. Not a verified Kalshi contract timer.</div>
-</div>
-
-<div class="footer">
-STRIKELINE PAPER PROOF MODE · Hypothetical $100 position per signal.
-Results are based on Coinbase spot prices, not Kalshi contract fills or settlement.
-Signal scores are heuristic scores, not win probabilities.
-History currently resets when the server restarts. No real-money orders are placed.
-</div>
-
-<script>
-function money(n){
- if(n===null||n===undefined)return "--";
- return "$"+Number(n).toLocaleString("en-US",{maximumFractionDigits:4});
-}
-function dollars(n){
- if(n===null||n===undefined)return "--";
- return (n>=0?"+":"-")+"$"+Math.abs(n).toFixed(2);
-}
-function renderMarkets(data){
- document.getElementById("markets").innerHTML=Object.entries(data).map(([asset,m])=>\`
- <div class="card">
-  <div class="name">\${asset} / USD</div>
-  <div class="price">\${money(m.price)}</div>
-  <div class="small">Updated: \${m.lastUpdate?new Date(m.lastUpdate).toLocaleTimeString():"--"}</div>
-  <div class="small">\${m.error?"Feed issue: "+m.error:"Live price feed"}</div>
- </div>\`).join("");
-
- document.getElementById("signals").innerHTML=Object.entries(data).map(([asset,m])=>{
-  const a=m.analysis||{};
-  const cls=a.direction==="BUY"?"buy":a.direction==="SELL"?"sell":"wait";
-  return \`
-  <div class="card">
-   <div class="name">\${asset} · \${a.setup||"COLLECTING DATA"}</div>
-   <div class="signal \${cls}">\${a.direction||"WAIT"}</div>
-   <div class="score">SIGNAL SCORE: \${a.score||0}/100</div>
-   <div class="small">RSI: \${a.rsi??"--"}</div>
-   <div class="reason">\${(a.reasons||["Waiting for analysis"]).map(x=>"• "+x).join("<br>")}</div>
-  </div>\`;
- }).join("");
-}
-async function updateProof(){
- try{
-  const response=await fetch("/api/proof",{cache:"no-store"});
-  const data=await response.json();
-  const s=data.stats;
-
-  document.getElementById("stats").innerHTML=\`
-   <div class="card"><div class="name">RESOLVED SIGNALS</div><div class="stat">\${s.resolved}</div><div class="small">Open: \${s.open}</div></div>
-   <div class="card"><div class="name">WIN RATE</div><div class="stat">\${s.winRate}%</div><div class="small">\${s.wins} wins · \${s.losses} losses · \${s.flats} flat</div></div>
-   <div class="card"><div class="name">SIMULATED P&L</div><div class="stat \${s.pnl>=0?"good":"bad"}">\${dollars(s.pnl)}</div><div class="small">Hypothetical $100 positions</div></div>
-   <div class="card"><div class="name">MAX DRAWDOWN</div><div class="stat">\${s.maxDrawdown}%</div><div class="small">Based on resolved paper results</div></div>
-  \`;
-
-  document.getElementById("assets").innerHTML=Object.entries(s.byAsset).map(([asset,a])=>\`
-   <div class="card">
-    <div class="name">\${asset}</div>
-    <div class="stat">\${a.winRate}%</div>
-    <div class="small">\${a.trades} resolved · \${a.wins} wins · \${a.losses} losses</div>
-    <div class="small">Simulated P&L: \${dollars(a.pnl)}</div>
-   </div>\`).join("");
-
-  document.getElementById("history").innerHTML=data.trades.length
-   ?data.trades.map(t=>\`
-    <tr>
-     <td>\${t.asset}</td>
-     <td>\${t.setup}</td>
-     <td class="\${t.direction==="BUY"?"good":"bad"}">\${t.direction}</td>
-     <td>\${money(t.entry)}</td>
-     <td>\${money(t.exit)}</td>
-     <td class="\${t.status==="WIN"?"good":t.status==="LOSS"?"bad":"neutral"}">\${t.status}</td>
-     <td class="\${t.pnl===null?"neutral":t.pnl>=0?"good":"bad"}">\${dollars(t.pnl)}</td>
-    </tr>\`).join("")
-   :'<tr><td colspan="7">Waiting for first confirmed signal...</td></tr>';
- }catch(e){}
-}
-async function update(){
- try{
-  const response=await fetch("/api/markets",{cache:"no-store"});
-  if(!response.ok)throw new Error("Market feed unavailable");
-  renderMarkets(await response.json());
- }catch(e){}
-}
-function clock(){
- const now=new Date();
- const seconds=now.getMinutes()*60+now.getSeconds();
- const left=900-(seconds%900);
- document.getElementById("countdown").textContent=
-  String(Math.floor(left/60)).padStart(2,"0")+":"+
-  String(left%60).padStart(2,"0");
-}
-update();
-updateProof();
-clock();
-setInterval(update,2000);
-setInterval(updateProof,5000);
-setInterval(clock,1000);
-</script>
-</body>
-</html>`);
+  res.sendFile(require("path").join(__dirname, "public", "terminal.html"));
 });
-
 
 // STRIKELINE V4 additions
 const fs = require("fs");
@@ -649,10 +470,10 @@ app.get("/api/kalshi/crypto-markets", async (req, res) => {
     const rows = raw.markets || [];
     const matches = rows.filter(m => {
       const s = ((m.ticker || "") + " " + (m.title || "") + " " + (m.subtitle || "")).toUpperCase();
-      return /(BTC|BITCOIN|ETH|ETHER|XRP|RIPPLE)/.test(s) && /(15M|15 MIN|15-MIN|15 MINUTE)/.test(s);
+      return /(BTC|BITCOIN|ETH|ETHER|XRP|RIPPLE|SOL|SOLANA|DOGE|DOGECOIN)/.test(s) && /(15M|15 MIN|15-MIN|15 MINUTE)/.test(s);
     });
     res.set("Cache-Control", "no-store");
-    res.json({ markets: matches.map(m => ({ ticker:m.ticker, title:m.title, subtitle:m.subtitle, status:m.status, close_time:m.close_time, yes_bid_dollars:m.yes_bid_dollars, yes_ask_dollars:m.yes_ask_dollars })), scanned:rows.length, note:"Only first 100 open markets scanned; confirm each contract's rules and settlement source before use." });
+    res.json({ markets: matches.map(m => ({ ticker:m.ticker, title:m.title, subtitle:m.subtitle, status:m.status, close_time:m.close_time, yes_bid_dollars:m.yes_bid_dollars, yes_ask_dollars:m.yes_ask_dollars, no_bid_dollars:m.no_bid_dollars, no_ask_dollars:m.no_ask_dollars })), scanned:rows.length, note:"Only first 100 open markets scanned; confirm each contract's rules and settlement source before use." });
   } catch (e) {
     res.status(e.status || 502).json({ error:e.message, code:e.code || "MARKET_DISCOVERY_FAILED" });
   }
