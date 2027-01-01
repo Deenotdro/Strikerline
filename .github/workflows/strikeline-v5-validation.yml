@@ -24,7 +24,7 @@ jobs:
       - name: Run automated regression tests
         run: npm test
       - name: Run Kalshi execution-aware historical backtest
-        run: npm run backtest:v5 -- --markets=120
+        run: npm run backtest:v5 -- --markets=500
       - name: Check V5 browser JavaScript
         run: |
           node <<'NODE'
