@@ -408,4 +408,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { takerFee, analyseAt, parseEntryQuote, summarize, runBacktest };
+module.exports = { takerFee, analyseAt, parseEntryQuote, summarize, chronologicalSplit, runBacktest };
