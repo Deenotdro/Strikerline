@@ -6,6 +6,7 @@ const FILE = process.env.STRIKELINE_V5_LEARNING_FILE ||
   path.join(process.cwd(), "strikeline-v5-learning.json");
 const MIN_SAMPLES = 20;
 const MAX_ADJUSTMENT = 5;
+const VALID_OUTCOMES = new Set(["WIN", "LOSS", "FLAT"]);
 let state = { version: 1, outcomes: [] };
 
 function load() {
@@ -38,6 +39,7 @@ function recordSignal(signal) {
   save();
 }
 function resolveSignal(id, status, pnl) {
+  if (!VALID_OUTCOMES.has(status)) return;
   const item = state.outcomes.find(x => x.id === id);
   if (!item || item.status !== "OPEN") return;
   item.status = status;
@@ -46,13 +48,14 @@ function resolveSignal(id, status, pnl) {
   save();
 }
 function getStats() {
-  const resolved = state.outcomes.filter(x => ["WIN", "LOSS", "FLAT"].includes(x.status));
+  const resolved = state.outcomes.filter(x => VALID_OUTCOMES.has(x.status));
   const groups = {};
   for (const x of resolved) {
     const key = [x.asset, x.setup, x.direction].join("|");
     if (!groups[key]) groups[key] = { asset: x.asset, setup: x.setup, direction: x.direction, samples: 0, wins: 0, losses: 0, flats: 0 };
     groups[key].samples++;
-    groups[key][x.status.toLowerCase()]++;
+    const counter = x.status === "WIN" ? "wins" : x.status === "LOSS" ? "losses" : "flats";
+    groups[key][counter]++;
   }
   return {
     mode: "V5 ISOLATED PAPER-OUTCOME LEARNING",
