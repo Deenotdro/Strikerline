@@ -523,6 +523,10 @@ app.get("/api/health", (req, res) => {
   });
 });
 
+app.get("/v5", (req, res) => {
+  res.sendFile(require("path").join(__dirname, "public", "v5.html"));
+});
+
 app.get("/", (req, res) => {
   res.sendFile(require("path").join(__dirname, "public", "terminal.html"));
 });
