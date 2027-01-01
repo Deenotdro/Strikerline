@@ -27,6 +27,7 @@ for (const asset of ASSETS) {
   market[asset] = {
     price: null,
     candles: [],
+    candlesByTimeframe: { "1m": [], "5m": [], "15m": [] },
     analysis: null,
     lastUpdate: null,
     error: null,
@@ -125,10 +126,18 @@ async function updateCandles(asset) {
     await updateCommodityData(asset);
     return;
   }
-  const data = await getJSON(BASE + "/products/" + asset + "-USD/candles?granularity=60");
-  market[asset].candles = data.slice(0,100).reverse().map(c=>({
-    time:Number(c[0]),low:Number(c[1]),high:Number(c[2]),open:Number(c[3]),close:Number(c[4]),volume:Number(c[5])
-  }));
+  // Native exchange candles prevent thin synthetic 5m/15m histories.
+  const frames = { "1m": 60, "5m": 300, "15m": 900 };
+  const byFrame = {};
+  for (const [name, granularity] of Object.entries(frames)) {
+    const data = await getJSON(BASE + "/products/" + asset + "-USD/candles?granularity=" + granularity);
+    byFrame[name] = data.slice(0,100).reverse().map(c=>({
+      time:Number(c[0]),low:Number(c[1]),high:Number(c[2]),open:Number(c[3]),close:Number(c[4]),volume:Number(c[5])
+    }));
+  }
+  market[asset].candlesByTimeframe = byFrame;
+  market[asset].candles = byFrame["1m"];
+  market[asset].candlesUpdatedAt = Date.now();
   analyze(asset);
 }
 
@@ -489,7 +498,7 @@ async function refreshCandles() {
 }
 
 setInterval(refreshPrices, 2000);
-setInterval(refreshCandles, 15000);
+setInterval(refreshCandles, 60000);
 
 refreshPrices();
 refreshCandles();
@@ -517,7 +526,7 @@ app.get("/api/health", (req, res) => {
     commodityProvider: process.env.COMMODITY_API_KEY ? "CommodityPriceAPI · batched derived reference feed · 2-minute cache" : "CommodityPriceAPI · API key missing",
     commoditySignalStatus: "WAIT until reliable intraday OHLC history is available; sampled prices are not OHLC candles",
     priceRefresh: "2 seconds",
-    analysisRefresh: "15 seconds",
+    analysisRefresh: "60 seconds · native 1m/5m/15m candles",
     proofEngine: true,
     realTrading: false
   });
@@ -542,7 +551,66 @@ v4Load();
 function v4Aggregate(rows, mins) { const out={}; for(const c of rows){const k=Math.floor(c.time/(mins*60))*(mins*60); if(!out[k]) out[k]={time:k,open:c.open,high:c.high,low:c.low,close:c.close,volume:c.volume}; else {out[k].high=Math.max(out[k].high,c.high);out[k].low=Math.min(out[k].low,c.low);out[k].close=c.close;out[k].volume+=c.volume;}} return Object.keys(out).sort().map(k=>out[k]); }
 function v4Bias(rows) { if(rows.length<25)return "UNKNOWN"; const v=rows.map(c=>c.close), a=ema(v,9), b=ema(v,21), p=v[v.length-1]; return a>b&&p>a?"UP":a<b&&p<a?"DOWN":"NEUTRAL"; }
 function v4Pattern(rows) { if(rows.length<2)return "NONE"; const c=rows[rows.length-1],p=rows[rows.length-2],r=Math.max(c.high-c.low,1e-10),body=Math.abs(c.close-c.open),lo=Math.min(c.open,c.close)-c.low,hi=c.high-Math.max(c.open,c.close); if(body/r<.1)return "DOJI"; if(lo/r>.48&&hi/r<.22&&c.close>c.open)return "HAMMER"; if(hi/r>.48&&lo/r<.22&&c.close<p.close)return "SHOOTING STAR"; if(c.close>c.open&&p.close<p.open&&c.close>p.open&&c.open<p.close)return "BULLISH ENGULFING"; if(c.close<c.open&&p.close>p.open&&c.close<p.open&&c.open>p.close)return "BEARISH ENGULFING"; return "NONE"; }
-function v4Analysis(asset) { const rows=market[asset].candles||[]; if(rows.length<35)return {direction:"WAIT",setup:"COLLECTING DATA",score:0,confidence:"INSUFFICIENT"}; const five=v4Aggregate(rows,5),fifteen=v4Aggregate(rows,15),b1=v4Bias(rows),b5=v4Bias(five),b15=v4Bias(fifteen),p=v4Pattern(rows),cl=rows.map(c=>c.close),r=rsi(cl),fast=ema(cl,9),slow=ema(cl,21),last=rows[rows.length-1],recent=rows.slice(-21,-1),hi=Math.max(...recent.map(c=>c.high)),lo=Math.min(...recent.map(c=>c.low)); let up=0,down=0,flipUp=0,flipDown=0; const ur=[],dr=[]; if(b1==="UP"){up++;ur.push("1m trend up");} if(b1==="DOWN"){down++;dr.push("1m trend down");} if(b5==="UP"){up++;ur.push("5m confirms up");} if(b5==="DOWN"){down++;dr.push("5m confirms down");} if(b15==="UP")up++; if(b15==="DOWN")down++; if(p==="HAMMER"||p==="BULLISH ENGULFING"){flipUp+=2;ur.push(p);} if(p==="SHOOTING STAR"||p==="BEARISH ENGULFING"){flipDown+=2;dr.push(p);} if(last.low<lo&&last.close>lo){flipUp+=2;ur.push("Failed breakdown reclaim");} if(last.high>hi&&last.close<hi){flipDown+=2;dr.push("Failed breakout rejection");} if(last.close>hi)up++; if(last.close<lo)down++; if(r>=50&&r<70&&fast>slow)up++; if(r<=50&&r>30&&fast<slow)down++; let direction="WAIT",setup="NO SETUP",score=0,reasons=["No aligned setup"]; if(flipUp>=2&&b1!=="DOWN"&&b5!=="DOWN"&&flipUp>flipDown){direction="BUY";setup="FLIP UP";score=Math.min(95,55+flipUp*7);reasons=ur;} else if(flipDown>=2&&b1!=="UP"&&b5!=="UP"&&flipDown>flipUp){direction="SELL";setup="FLIP DOWN";score=Math.min(95,55+flipDown*7);reasons=dr;} else if(up>=3&&b1==="UP"&&b5==="UP"&&up>down){direction="BUY";setup="RIDE UP";score=Math.min(95,50+up*8);reasons=ur;} else if(down>=3&&b1==="DOWN"&&b5==="DOWN"&&down>up){direction="SELL";setup="RIDE DOWN";score=Math.min(95,50+down*8);reasons=dr;} if(p==="DOJI"||((b1==="UP"&&b5==="DOWN")||(b1==="DOWN"&&b5==="UP"))){direction="WAIT";setup=p==="DOJI"?"DOJI / WAIT":"TIMEFRAME CONFLICT";score=0;reasons=["Setup vetoed by indecision or timeframe conflict"];} const learningAdjustment = direction === "WAIT" ? 0 : learner.getAdjustment(asset, setup, direction); score = Math.max(0, Math.min(99, score + learningAdjustment)); return {direction,setup,score,learningAdjustment,confidence:score>=82?"STRONG":score>=70?"READY":score>=60?"EARLY":score?"WEAK":"NO TRADE",pattern:p,rsi:Number(r.toFixed(1)),bias:{m1:b1,m5:b5,m15:b15},support:lo,resistance:hi,reasons}; }
+function v4Analysis(asset) {
+  const frames = market[asset].candlesByTimeframe || {};
+  const rows = frames["1m"] || market[asset].candles || [];
+  const five = frames["5m"] || [];
+  const fifteen = frames["15m"] || [];
+  const counts = { m1: rows.length, m5: five.length, m15: fifteen.length };
+  if (rows.length < 35 || five.length < 25 || fifteen.length < 25) {
+    return {
+      direction: "WAIT", setup: "COLLECTING NATIVE TIMEFRAMES", score: 0,
+      confidence: "INSUFFICIENT", pattern: "NONE",
+      bias: { m1: rows.length >= 25 ? v4Bias(rows) : "UNKNOWN", m5: five.length >= 25 ? v4Bias(five) : "UNKNOWN", m15: fifteen.length >= 25 ? v4Bias(fifteen) : "UNKNOWN" },
+      sampleCounts: counts,
+      reasons: ["Waiting for 35 one-minute and 25 native five-/fifteen-minute candles"]
+    };
+  }
+  const b1 = v4Bias(rows), b5 = v4Bias(five), b15 = v4Bias(fifteen);
+  const p = v4Pattern(rows), cl = rows.map(c => c.close), currentRsi = rsi(cl);
+  const fast = ema(cl, 9), slow = ema(cl, 21), last = rows[rows.length - 1];
+  const recent = rows.slice(-21, -1);
+  const hi = Math.max(...recent.map(c => c.high)), lo = Math.min(...recent.map(c => c.low));
+  let up = 0, down = 0, flipUp = 0, flipDown = 0;
+  const upReasons = [], downReasons = [];
+  if (b1 === "UP") { up++; upReasons.push("1m trend up"); }
+  if (b1 === "DOWN") { down++; downReasons.push("1m trend down"); }
+  if (b5 === "UP") { up++; upReasons.push("5m confirms up"); }
+  if (b5 === "DOWN") { down++; downReasons.push("5m confirms down"); }
+  if (b15 === "UP") up++;
+  if (b15 === "DOWN") down++;
+  if (p === "HAMMER" || p === "BULLISH ENGULFING") { flipUp += 2; upReasons.push(p); }
+  if (p === "SHOOTING STAR" || p === "BEARISH ENGULFING") { flipDown += 2; downReasons.push(p); }
+  if (last.low < lo && last.close > lo) { flipUp += 2; upReasons.push("Failed breakdown reclaim"); }
+  if (last.high > hi && last.close < hi) { flipDown += 2; downReasons.push("Failed breakout rejection"); }
+  if (last.close > hi) up++;
+  if (last.close < lo) down++;
+  if (currentRsi >= 50 && currentRsi < 70 && fast > slow) up++;
+  if (currentRsi <= 50 && currentRsi > 30 && fast < slow) down++;
+  let direction = "WAIT", setup = "NO SETUP", score = 0, reasons = ["No aligned setup"];
+  if (flipUp >= 2 && b1 !== "DOWN" && b5 !== "DOWN" && flipUp > flipDown) {
+    direction = "BUY"; setup = "FLIP UP"; score = Math.min(95, 55 + flipUp * 7); reasons = upReasons;
+  } else if (flipDown >= 2 && b1 !== "UP" && b5 !== "UP" && flipDown > flipUp) {
+    direction = "SELL"; setup = "FLIP DOWN"; score = Math.min(95, 55 + flipDown * 7); reasons = downReasons;
+  } else if (up >= 3 && b1 === "UP" && b5 === "UP" && up > down) {
+    direction = "BUY"; setup = "RIDE UP"; score = Math.min(95, 50 + up * 8); reasons = upReasons;
+  } else if (down >= 3 && b1 === "DOWN" && b5 === "DOWN" && down > up) {
+    direction = "SELL"; setup = "RIDE DOWN"; score = Math.min(95, 50 + down * 8); reasons = downReasons;
+  }
+  if (p === "DOJI" || (b1 === "UP" && b5 === "DOWN") || (b1 === "DOWN" && b5 === "UP")) {
+    direction = "WAIT"; setup = p === "DOJI" ? "DOJI / WAIT" : "TIMEFRAME CONFLICT"; score = 0;
+    reasons = ["Setup vetoed by indecision or 1m/5m conflict"];
+  }
+  const learningAdjustment = direction === "WAIT" ? 0 : learner.getAdjustment(asset, setup, direction);
+  score = Math.max(0, Math.min(99, score + learningAdjustment));
+  return {
+    direction, setup, score, learningAdjustment,
+    confidence: score >= 82 ? "STRONG" : score >= 70 ? "READY" : score >= 60 ? "EARLY" : score ? "WEAK" : "NO TRADE",
+    pattern: p, rsi: Number(currentRsi.toFixed(1)),
+    bias: { m1: b1, m5: b5, m15: b15 }, sampleCounts: counts,
+    support: lo, resistance: hi, reasons
+  };
+}
 function v3Probability(asset, setup, direction) {
   // Empirical Coinbase spot-paper hit rate, NOT a Kalshi contract probability.
   // Beta(10,10) shrinkage reduces extreme estimates from small samples.
