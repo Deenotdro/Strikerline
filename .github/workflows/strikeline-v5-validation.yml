@@ -20,6 +20,8 @@ jobs:
           node --check kalshi.js
           node --check learning.js
           node --check learning-v5.js
+      - name: Run automated regression tests
+        run: npm test
       - name: Check V5 browser JavaScript
         run: |
           node <<'NODE'
