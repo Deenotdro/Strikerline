@@ -9,7 +9,7 @@ on:
 jobs:
   syntax:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -24,7 +24,7 @@ jobs:
       - name: Run automated regression tests
         run: npm test
       - name: Run Kalshi execution-aware historical backtest
-        run: npm run backtest:v5 -- --markets=500
+        run: npm run backtest:v5 -- --markets=1000
       - name: Check V5 browser JavaScript
         run: |
           node <<'NODE'
