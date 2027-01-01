@@ -177,7 +177,7 @@ function rsi(values, period = 14) {
 
 function createProofTrade(asset, analysis) {
   const price = market[asset].price;
-  if (!price || price <= 0) return;
+  if (!price || price <= 0 || Date.now() - (market[asset].lastUpdate || 0) > 15000) return;
 
   const trade = {
     id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
@@ -403,7 +403,7 @@ function resolveProofTrades() {
     }
 
     const exit = market[trade.asset].price;
-    if (!exit || !trade.entry) continue;
+    if (!exit || !trade.entry || Date.now() - (market[trade.asset].lastUpdate || 0) > 15000) continue;
 
     const movement = (exit - trade.entry) / trade.entry;
     const signedMovement =
