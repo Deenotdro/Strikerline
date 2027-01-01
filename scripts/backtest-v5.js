@@ -302,7 +302,7 @@ async function runBacktest({ marketsPerAsset = 120 } = {}) {
       const quote = quotes.get(market.ticker);
       const analysis = analyseAt(frames, entryTime);
       if (!analysis.lockCandidate) return { type: "no_signal", reason: analysis.reason || "NOT_QUALIFIED", quoteAvailable: Boolean(quote) };
-      if (!quote) return { type: "no_quote" };
+      if (!quote) return { type: "no_quote", quoteAvailable: false };
       const isYes = analysis.direction === "BUY";
       const entry = isYes ? quote.yesAsk : 1 - quote.yesBid;
       if (!(entry > 0 && entry < 1)) return { type: "no_quote" };
@@ -315,17 +315,17 @@ async function runBacktest({ marketsPerAsset = 120 } = {}) {
         openedAt: new Date(market.openTs * 1000).toISOString(),
         direction: analysis.direction, setup: analysis.setup, score: analysis.score,
         result: String(market.result).toLowerCase(), entry: Number(entry.toFixed(4)),
-        spread: Number(quote.spread.toFixed(4)), fee, win, net: Number(net.toFixed(4))
+        spread: Number(quote.spread.toFixed(4)), fee, win, net: Number(net.toFixed(4)), quoteAvailable: true
       };
     });
     const trades = outcomes.filter(x => x.type === "trade");
     const noSignal = outcomes.filter(x => x.type === "no_signal").length;
-    const noQuote = outcomes.filter(x => x.type === "no_quote" || !x.quoteAvailable).length;
+    const noQuote = outcomes.filter(x => x.type === "no_quote").length;
     reports.push({
       asset: item.asset, series: item.series, marketsFetched: markets.length,
       marketsWithQualifiedSignal: trades.length + noQuote,
       signalsWithoutQuote: outcomes.filter(x => x.type === "no_quote").length,
-      marketQuoteCoverage: Number(((markets.length - outcomes.filter(x => !x.quoteAvailable && x.type === "no_signal").length - outcomes.filter(x => x.type === "no_quote").length) / markets.length * 100).toFixed(1)),
+      marketQuoteCoverage: Number((outcomes.filter(x => x.quoteAvailable).length / markets.length * 100).toFixed(1)),
       noQualifiedSignal: noSignal,
       result: summarize(trades), trades
     });
