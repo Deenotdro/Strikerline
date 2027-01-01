@@ -270,9 +270,9 @@ async function runBacktest({ marketsPerAsset = 120 } = {}) {
 
     const outcomes = await mapLimit(markets, 4, async market => {
       const entryTime = market.openTs + ENTRY_OFFSET_SECONDS;
-      const analysis = analyseAt(frames, entryTime);
-      if (!analysis.lockCandidate) return { type: "no_signal", reason: analysis.reason || "NOT_QUALIFIED" };
       const quote = await getEntryQuote(item.series, market);
+      const analysis = analyseAt(frames, entryTime);
+      if (!analysis.lockCandidate) return { type: "no_signal", reason: analysis.reason || "NOT_QUALIFIED", quoteAvailable: Boolean(quote) };
       if (!quote) return { type: "no_quote" };
       const isYes = analysis.direction === "BUY";
       const entry = isYes ? quote.yesAsk : 1 - quote.yesBid;
@@ -291,11 +291,13 @@ async function runBacktest({ marketsPerAsset = 120 } = {}) {
     });
     const trades = outcomes.filter(x => x.type === "trade");
     const noSignal = outcomes.filter(x => x.type === "no_signal").length;
-    const noQuote = outcomes.filter(x => x.type === "no_quote").length;
+    const noQuote = outcomes.filter(x => x.type === "no_quote" || !x.quoteAvailable).length;
     reports.push({
       asset: item.asset, series: item.series, marketsFetched: markets.length,
       marketsWithQualifiedSignal: trades.length + noQuote,
-      signalsWithoutQuote: noQuote, noQualifiedSignal: noSignal,
+      signalsWithoutQuote: outcomes.filter(x => x.type === "no_quote").length,
+      marketQuoteCoverage: Number(((markets.length - outcomes.filter(x => !x.quoteAvailable && x.type === "no_signal").length - outcomes.filter(x => x.type === "no_quote").length) / markets.length * 100).toFixed(1)),
+      noQualifiedSignal: noSignal,
       result: summarize(trades), trades
     });
   }
