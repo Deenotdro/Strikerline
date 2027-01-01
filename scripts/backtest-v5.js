@@ -164,6 +164,14 @@ function brierScore(samples, key) {
   const score = samples.reduce((sum, sample) => sum + (sample[key] - sample.outcome) ** 2, 0) / samples.length;
   return Number(score.toFixed(5));
 }
+function chronologicalBrierSplit(samples, key) {
+  const ordered = [...samples].sort((a, b) => Date.parse(a.openedAt) - Date.parse(b.openedAt));
+  const cut = Math.floor(ordered.length * 0.7);
+  return {
+    older70: brierScore(ordered.slice(0, cut), key),
+    newer30: brierScore(ordered.slice(cut), key)
+  };
+}
 
 async function getJson(url, label) {
   let lastError;
@@ -443,10 +451,13 @@ async function runBacktest({ marketsPerAsset = 500 } = {}) {
           targetCoverage: fairSamples.length,
           modelBrier: brierScore(fairSamples, "modelProbability"),
           marketMidBrier: brierScore(fairSamples, "marketMidProbability"),
+          modelBrierSplit: chronologicalBrierSplit(fairSamples, "modelProbability"),
+          marketMidBrierSplit: chronologicalBrierSplit(fairSamples, "marketMidProbability"),
           edgeThreshold: 0.02,
           trades: summarize(fairTrades),
           chronologicalSplit: chronologicalSplit(fairTrades)
         },
+        fairTrades,
         trades
       };
     }
@@ -459,6 +470,8 @@ async function runBacktest({ marketsPerAsset = 500 } = {}) {
   }
   const allMinute3 = reports.flatMap(x => x.entryVariants && x.entryVariants.minute3 ? x.entryVariants.minute3.trades : []);
   const allMinute4 = reports.flatMap(x => x.entryVariants && x.entryVariants.minute4 ? x.entryVariants.minute4.trades : []);
+  const allFairMinute3 = reports.flatMap(x => x.entryVariants && x.entryVariants.minute3 ? x.entryVariants.minute3.fairTrades : []);
+  const allFairMinute4 = reports.flatMap(x => x.entryVariants && x.entryVariants.minute4 ? x.entryVariants.minute4.fairTrades : []);
   const output = {
     generatedAt: new Date().toISOString(),
     methodology: {
@@ -473,7 +486,7 @@ async function runBacktest({ marketsPerAsset = 500 } = {}) {
     byAsset: reports.map(report => {
       const entryVariants = {};
       for (const [name, variant] of Object.entries(report.entryVariants || {})) {
-        const { trades, ...summary } = variant;
+        const { trades, fairTrades, ...summary } = variant;
         entryVariants[name] = summary;
       }
       return { ...report, entryVariants };
@@ -482,8 +495,14 @@ async function runBacktest({ marketsPerAsset = 500 } = {}) {
     overallMinute4: summarize(allMinute4),
     walkForwardMinute3: chronologicalSplit(allMinute3),
     walkForwardMinute4: chronologicalSplit(allMinute4),
+    overallFairValueMinute3: summarize(allFairMinute3),
+    overallFairValueMinute4: summarize(allFairMinute4),
+    walkForwardFairValueMinute3: chronologicalSplit(allFairMinute3),
+    walkForwardFairValueMinute4: chronologicalSplit(allFairMinute4),
     tradeCountMinute3: allMinute3.length,
-    tradeCountMinute4: allMinute4.length
+    tradeCountMinute4: allMinute4.length,
+    fairValueTradeCountMinute3: allFairMinute3.length,
+    fairValueTradeCountMinute4: allFairMinute4.length
   };
   console.log("\nSTRIKELINE V5 HISTORICAL BACKTEST SUMMARY");
   console.log(JSON.stringify(output, null, 2));
