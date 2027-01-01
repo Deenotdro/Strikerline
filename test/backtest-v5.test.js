@@ -38,7 +38,7 @@ test("uses the minute-three quote and does not select an earlier candle", () => 
   ], market);
   assert.equal(quote.yesAsk, 0.56);
   assert.equal(quote.yesBid, 0.54);
-  assert.equal(quote.spread, 0.02);
+  assert.ok(Math.abs(quote.spread - 0.02) < 1e-12);
   assert.equal(parseEntryQuote([], market), null);
 });
 
