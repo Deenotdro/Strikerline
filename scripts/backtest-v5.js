@@ -129,7 +129,10 @@ async function getJson(url, label) {
         signal: AbortSignal.timeout(20000)
       });
       if (response.status === 429 || response.status >= 500) {
-        const wait = Math.min(8000, 500 * (2 ** attempt));
+        const retryAfter = Number(response.headers.get("retry-after"));
+        const wait = Number.isFinite(retryAfter) && retryAfter > 0
+          ? Math.min(30000, retryAfter * 1000)
+          : Math.min(30000, 2000 * (2 ** attempt));
         await new Promise(resolve => setTimeout(resolve, wait));
         lastError = new Error(label + " HTTP " + response.status);
         continue;
@@ -202,19 +205,44 @@ async function getCoinbaseCandles(product, granularity, start, end) {
   return [...rows.values()].sort((a, b) => a.time - b.time);
 }
 
-async function getEntryQuote(series, market) {
-  const start = market.openTs + ENTRY_OFFSET_SECONDS;
-  const end = start + 60;
-  const url = BASE_KALSHI + "/series/" + encodeURIComponent(series) + "/markets/" +
-    encodeURIComponent(market.ticker) + "/candlesticks?start_ts=" + start + "&end_ts=" + end + "&period_interval=1";
-  const payload = await getJson(url, "Kalshi entry quote " + market.ticker);
-  const candle = (payload.candlesticks || []).find(c => Number(c.end_period_ts) === end) ||
-    (payload.candlesticks || [])[0];
+function parseEntryQuote(candles, market) {
+  const end = market.openTs + ENTRY_OFFSET_SECONDS + 60;
+  const candle = (candles || []).find(c => Number(c.end_period_ts) === end);
   if (!candle) return null;
   const yesAsk = quoteValue(candle.yes_ask);
   const yesBid = quoteValue(candle.yes_bid);
   if (yesAsk == null || yesBid == null || yesAsk <= 0 || yesAsk > 1 || yesBid < 0 || yesBid >= 1 || yesAsk < yesBid) return null;
   return { yesAsk, yesBid, spread: yesAsk - yesBid, endPeriodTs: Number(candle.end_period_ts) };
+}
+
+// Kalshi's batch endpoint returns quote candles for up to 100 tickers per
+// request, with a 10,000 ticker-period ceiling. Grouping windows by UTC hour
+// keeps each request small and avoids hammering the single-market endpoint.
+async function getEntryQuotes(markets) {
+  const groups = new Map();
+  for (const market of markets) {
+    const hour = Math.floor(market.openTs / 3600);
+    if (!groups.has(hour)) groups.set(hour, []);
+    groups.get(hour).push(market);
+  }
+  const batches = [...groups.values()];
+  const rows = await mapLimit(batches, 2, async batch => {
+    const start = Math.min(...batch.map(m => m.openTs + ENTRY_OFFSET_SECONDS));
+    const end = Math.max(...batch.map(m => m.openTs + ENTRY_OFFSET_SECONDS + 60));
+    const tickers = batch.map(m => m.ticker);
+    const url = BASE_KALSHI + "/markets/candlesticks?market_tickers=" +
+      encodeURIComponent(tickers.join(",")) + "&start_ts=" + start + "&end_ts=" + end + "&period_interval=1";
+    const payload = await getJson(url, "Kalshi batch entry quotes");
+    return payload.markets || [];
+  });
+  const byTicker = new Map();
+  for (const row of rows.flat()) {
+    const ticker = row.market_ticker || row.ticker;
+    if (ticker) byTicker.set(ticker, row.candlesticks || []);
+  }
+  const quotes = new Map();
+  for (const market of markets) quotes.set(market.ticker, parseEntryQuote(byTicker.get(market.ticker), market));
+  return quotes;
 }
 
 function summarize(trades) {
@@ -268,9 +296,10 @@ async function runBacktest({ marketsPerAsset = 120 } = {}) {
     process.stdout.write("[" + item.asset + "] " + markets.length + " markets; Coinbase candles " +
       Object.entries(frames).map(([k, v]) => k + "=" + v.length).join(" ") + "\n");
 
-    const outcomes = await mapLimit(markets, 4, async market => {
+    const quotes = await getEntryQuotes(markets);
+    const outcomes = markets.map(market => {
       const entryTime = market.openTs + ENTRY_OFFSET_SECONDS;
-      const quote = await getEntryQuote(item.series, market);
+      const quote = quotes.get(market.ticker);
       const analysis = analyseAt(frames, entryTime);
       if (!analysis.lockCandidate) return { type: "no_signal", reason: analysis.reason || "NOT_QUALIFIED", quoteAvailable: Boolean(quote) };
       if (!quote) return { type: "no_quote" };
