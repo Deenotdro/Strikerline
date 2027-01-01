@@ -120,6 +120,51 @@ function analyseAt(frames, entryTime) {
   };
 }
 
+function normalCdf(x) {
+  const sign = x < 0 ? -1 : 1;
+  const z = Math.abs(x) / Math.sqrt(2);
+  const t = 1 / (1 + 0.3275911 * z);
+  const erf = 1 - (((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t) * Math.exp(-z * z);
+  return 0.5 * (1 + sign * erf);
+}
+
+// Research-only fair-value baseline: zero-drift lognormal approximation using
+// the Kalshi opening target and trailing Coinbase 1m realized volatility.
+function fairValueAt(frames, entryTime, offset, target) {
+  const rows = (frames["1m"] || []).filter(c => c.time + 60 <= entryTime).slice(-100);
+  if (rows.length < 61 || !(target > 0)) return null;
+  const last = rows.at(-1);
+  if (entryTime - (last.time + 60) > 120) return null;
+  const returns = [];
+  for (let i = rows.length - 60; i < rows.length; i++) {
+    const previous = rows[i - 1].close;
+    const current = rows[i].close;
+    if (!(previous > 0 && current > 0)) return null;
+    returns.push(Math.log(current / previous));
+  }
+  const mean = returns.reduce((a, b) => a + b, 0) / returns.length;
+  const variance = returns.reduce((a, b) => a + (b - mean) ** 2, 0) / returns.length;
+  const sigmaPerMinute = Math.sqrt(variance);
+  const remainingMinutes = (HOLD_SECONDS - offset) / 60;
+  const effectiveMinutes = remainingMinutes - 1 / 3;
+  if (!(sigmaPerMinute > 0 && effectiveMinutes > 0)) return null;
+  const horizonSigma = sigmaPerMinute * Math.sqrt(effectiveMinutes);
+  const z = Math.log(last.close / target) / horizonSigma;
+  return {
+    spot: last.close,
+    target,
+    sigmaPerMinute,
+    probabilityYes: normalCdf(z),
+    remainingMinutes
+  };
+}
+
+function brierScore(samples, key) {
+  if (!samples.length) return null;
+  const score = samples.reduce((sum, sample) => sum + (sample[key] - sample.outcome) ** 2, 0) / samples.length;
+  return Number(score.toFixed(5));
+}
+
 async function getJson(url, label) {
   let lastError;
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -346,6 +391,44 @@ async function runBacktest({ marketsPerAsset = 500 } = {}) {
       });
       const trades = outcomes.filter(x => x.type === "trade");
       const noQuote = outcomes.filter(x => x.type === "no_quote").length;
+
+      const fairSamples = [];
+      const fairTrades = [];
+      for (const market of markets) {
+        const entryTime = market.openTs + offset;
+        const quotePair = quotes.get(market.ticker);
+        const quote = quotePair && quotePair[variantName];
+        const target = Number(market.floor_strike);
+        if (!quote || !(target > 0)) continue;
+        const fair = fairValueAt(frames, entryTime, offset, target);
+        if (!fair) continue;
+        const outcome = String(market.result).toLowerCase() === "yes" ? 1 : 0;
+        fairSamples.push({
+          openedAt: new Date(market.openTs * 1000).toISOString(),
+          modelProbability: fair.probabilityYes,
+          marketMidProbability: (quote.yesAsk + quote.yesBid) / 2,
+          outcome
+        });
+        const yesEntry = quote.yesAsk;
+        const noEntry = 1 - quote.yesBid;
+        const yesEV = fair.probabilityYes - yesEntry - takerFee(yesEntry);
+        const noEV = (1 - fair.probabilityYes) - noEntry - takerFee(noEntry);
+        const chooseYes = yesEV >= noEV;
+        const edge = chooseYes ? yesEV : noEV;
+        if (edge < 0.02) continue;
+        const chosenEntry = chooseYes ? yesEntry : noEntry;
+        const fee = takerFee(chosenEntry);
+        const win = chooseYes ? outcome === 1 : outcome === 0;
+        fairTrades.push({
+          asset: item.asset, ticker: market.ticker,
+          openedAt: new Date(market.openTs * 1000).toISOString(),
+          direction: chooseYes ? "BUY_YES" : "BUY_NO",
+          entry: Number(chosenEntry.toFixed(4)), fee, edge: Number(edge.toFixed(4)),
+          fairProbabilityYes: Number(fair.probabilityYes.toFixed(4)),
+          marketMidProbability: Number(((quote.yesAsk + quote.yesBid) / 2).toFixed(4)),
+          win, net: Number(((win ? 1 : 0) - chosenEntry - fee).toFixed(4))
+        });
+      }
       entryVariants[variantName] = {
         marketsWithQualifiedSignal: trades.length + noQuote,
         signalsWithoutQuote: noQuote,
@@ -356,6 +439,14 @@ async function runBacktest({ marketsPerAsset = 500 } = {}) {
         bySetup: groupedSummary(trades, t => t.setup),
         byDirection: groupedSummary(trades, t => t.direction),
         byEntryPriceBand: groupedSummary(trades, t => t.entry < 0.25 ? "<25c" : t.entry < 0.5 ? "25-50c" : t.entry < 0.75 ? "50-75c" : ">=75c"),
+        fairValueResearch: {
+          targetCoverage: fairSamples.length,
+          modelBrier: brierScore(fairSamples, "modelProbability"),
+          marketMidBrier: brierScore(fairSamples, "marketMidProbability"),
+          edgeThreshold: 0.02,
+          trades: summarize(fairTrades),
+          chronologicalSplit: chronologicalSplit(fairTrades)
+        },
         trades
       };
     }
@@ -408,4 +499,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { takerFee, analyseAt, parseEntryQuote, summarize, chronologicalSplit, runBacktest };
+module.exports = { takerFee, analyseAt, parseEntryQuote, fairValueAt, normalCdf, summarize, chronologicalSplit, runBacktest };
