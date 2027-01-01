@@ -720,7 +720,7 @@ function analyze(asset) {
     reasons = downReasons;
   }
 
-  const learningAdjustment = direction === "WAIT" ? 0 : learnerV5.getAdjustment(asset, setup, direction);
+  const learningAdjustment = direction === "WAIT" ? 0 : learner.getAdjustment(asset, setup, direction);
   score = Math.max(0, Math.min(99, score + learningAdjustment));
   const opposingEvidence = direction === "BUY" ? flipDown : direction === "SELL" ? flipUp : Math.max(flipUp, flipDown);
   const flipRisk = direction === "WAIT" ? 50 : Math.min(95, 15 + opposingEvidence * 18);
