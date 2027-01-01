@@ -223,30 +223,49 @@ function quoteValue(obj) {
   return Number.isFinite(n) ? n : null;
 }
 
-async function getMarkets(series, limit) {
+function normalizeMarkets(rows, source) {
+  return (rows || []).filter(m => {
+    const result = String(m.result || "").toLowerCase();
+    return result === "yes" || result === "no";
+  }).map(m => {
+    const close = seconds(m.close_time || m.expected_expiration_time || m.latest_expiration_time);
+    const open = seconds(m.open_time) ?? (close == null ? null : close - HOLD_SECONDS);
+    return { ...m, openTs: open, closeTs: close, dataSource: source };
+  }).filter(m => m.openTs != null && m.closeTs != null && m.closeTs - m.openTs >= 840 && m.closeTs - m.openTs <= 960);
+}
+
+async function getMarketPages(path, series, limit, source, includeStatus) {
   const collected = [];
   let cursor = "";
   const pageSize = 500;
   while (collected.length < limit) {
     const remaining = Math.min(pageSize, limit - collected.length);
-    const url = BASE_KALSHI + "/markets?series_ticker=" + encodeURIComponent(series) +
-      "&status=settled&limit=" + remaining + "&mve_filter=exclude" +
+    const url = BASE_KALSHI + path + "?series_ticker=" + encodeURIComponent(series) +
+      (includeStatus ? "&status=settled" : "") + "&limit=" + remaining + "&mve_filter=exclude" +
       (cursor ? "&cursor=" + encodeURIComponent(cursor) : "");
-    const payload = await getJson(url, "Kalshi market list " + series);
-    const page = (payload.markets || []).filter(m => {
-      const result = String(m.result || "").toLowerCase();
-      return result === "yes" || result === "no";
-    }).map(m => {
-      const close = seconds(m.close_time || m.expected_expiration_time || m.latest_expiration_time);
-      const open = seconds(m.open_time) ?? (close == null ? null : close - HOLD_SECONDS);
-      return { ...m, openTs: open, closeTs: close };
-    }).filter(m => m.openTs != null && m.closeTs != null && m.closeTs - m.openTs >= 840 && m.closeTs - m.openTs <= 960);
+    const payload = await getJson(url, "Kalshi " + source + " market list " + series);
+    const page = normalizeMarkets(payload.markets, source);
     collected.push(...page);
     cursor = payload.cursor || "";
     if (!cursor || !page.length) break;
     await new Promise(resolve => setTimeout(resolve, 250));
   }
-  return collected.sort((a, b) => b.openTs - a.openTs).slice(0, limit);
+  return collected;
+}
+
+async function getMarkets(series, limit) {
+  const live = await getMarketPages("/markets", series, limit, "live", true);
+  const unique = new Map(live.map(m => [m.ticker, m]));
+  if (unique.size < limit) {
+    const archived = await getMarketPages("/historical/markets", series, limit - unique.size, "historical", false);
+    for (const market of archived) if (!unique.has(market.ticker)) unique.set(market.ticker, market);
+  }
+  const markets = [...unique.values()].sort((a, b) => b.openTs - a.openTs).slice(0, limit);
+  if (markets.length < limit) {
+    throw new Error(series + ": requested " + limit + " settled markets but only retrieved " + markets.length + " across live and historical endpoints");
+  }
+  process.stdout.write("[" + series + "] live=" + live.length + " archived=" + markets.filter(m => m.dataSource === "historical").length + "\n");
+  return markets;
 }
 
 async function getCoinbaseCandles(product, granularity, start, end) {
@@ -282,14 +301,16 @@ function parseEntryQuote(candles, market, offset = ENTRY_OFFSETS_SECONDS[0]) {
 // request, with a 10,000 ticker-period ceiling. Grouping windows by UTC hour
 // keeps each request small and avoids hammering the single-market endpoint.
 async function getEntryQuotes(markets) {
+  const liveMarkets = markets.filter(m => m.dataSource !== "historical");
+  const archivedMarkets = markets.filter(m => m.dataSource === "historical");
   const groups = new Map();
-  for (const market of markets) {
+  for (const market of liveMarkets) {
     const hour = Math.floor(market.openTs / 3600);
     if (!groups.has(hour)) groups.set(hour, []);
     groups.get(hour).push(market);
   }
   const batches = [...groups.values()];
-  const rows = await mapLimit(batches, 2, async batch => {
+  const liveRows = await mapLimit(batches, 2, async batch => {
     const start = Math.min(...batch.map(m => m.openTs + Math.min(...ENTRY_OFFSETS_SECONDS)));
     const end = Math.max(...batch.map(m => m.openTs + Math.max(...ENTRY_OFFSETS_SECONDS) + 60));
     const tickers = batch.map(m => m.ticker);
@@ -298,8 +319,16 @@ async function getEntryQuotes(markets) {
     const payload = await getJson(url, "Kalshi batch entry quotes");
     return payload.markets || [];
   });
+  const archivedRows = await mapLimit(archivedMarkets, 3, async market => {
+    const start = market.openTs + Math.min(...ENTRY_OFFSETS_SECONDS);
+    const end = market.openTs + Math.max(...ENTRY_OFFSETS_SECONDS) + 60;
+    const url = BASE_KALSHI + "/historical/markets/" + encodeURIComponent(market.ticker) +
+      "/candlesticks?start_ts=" + start + "&end_ts=" + end + "&period_interval=1";
+    const payload = await getJson(url, "Kalshi archived entry quotes " + market.ticker);
+    return { market_ticker: market.ticker, candlesticks: payload.candlesticks || [] };
+  });
   const byTicker = new Map();
-  for (const row of rows.flat()) {
+  for (const row of [...liveRows.flat(), ...archivedRows]) {
     const ticker = row.market_ticker || row.ticker;
     if (ticker) byTicker.set(ticker, row.candlesticks || []);
   }
