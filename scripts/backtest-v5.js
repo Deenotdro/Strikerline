@@ -10,7 +10,7 @@ const ASSETS = [
   { asset: "DOGE", series: "KXDOGE15M" }
 ];
 const TIMEFRAMES = { "1m": 60, "5m": 300, "15m": 900 };
-const ENTRY_OFFSET_SECONDS = 180;
+const ENTRY_OFFSETS_SECONDS = [180, 240];
 const HOLD_SECONDS = 900;
 const TAKER_MULTIPLIER = 1;
 const TAKER_RATE = 0.07;
@@ -205,8 +205,8 @@ async function getCoinbaseCandles(product, granularity, start, end) {
   return [...rows.values()].sort((a, b) => a.time - b.time);
 }
 
-function parseEntryQuote(candles, market) {
-  const end = market.openTs + ENTRY_OFFSET_SECONDS + 60;
+function parseEntryQuote(candles, market, offset = ENTRY_OFFSETS_SECONDS[0]) {
+  const end = market.openTs + offset + 60;
   const candle = (candles || []).find(c => Number(c.end_period_ts) === end);
   if (!candle) return null;
   const yesAsk = quoteValue(candle.yes_ask);
@@ -227,8 +227,8 @@ async function getEntryQuotes(markets) {
   }
   const batches = [...groups.values()];
   const rows = await mapLimit(batches, 2, async batch => {
-    const start = Math.min(...batch.map(m => m.openTs + ENTRY_OFFSET_SECONDS));
-    const end = Math.max(...batch.map(m => m.openTs + ENTRY_OFFSET_SECONDS + 60));
+    const start = Math.min(...batch.map(m => m.openTs + Math.min(...ENTRY_OFFSETS_SECONDS)));
+    const end = Math.max(...batch.map(m => m.openTs + Math.max(...ENTRY_OFFSETS_SECONDS) + 60));
     const tickers = batch.map(m => m.ticker);
     const url = BASE_KALSHI + "/markets/candlesticks?market_tickers=" +
       encodeURIComponent(tickers.join(",")) + "&start_ts=" + start + "&end_ts=" + end + "&period_interval=1";
@@ -241,7 +241,13 @@ async function getEntryQuotes(markets) {
     if (ticker) byTicker.set(ticker, row.candlesticks || []);
   }
   const quotes = new Map();
-  for (const market of markets) quotes.set(market.ticker, parseEntryQuote(byTicker.get(market.ticker), market));
+  for (const market of markets) {
+    const candles = byTicker.get(market.ticker);
+    quotes.set(market.ticker, {
+      minute3: parseEntryQuote(candles, market, 180),
+      minute4: parseEntryQuote(candles, market, 240)
+    });
+  }
   return quotes;
 }
 
@@ -254,7 +260,8 @@ function summarize(trades) {
   const averageFee = trades.length ? fees / trades.length : null;
   const breakEven = trades.length ? trades.reduce((s, t) => s + t.entry + t.fee, 0) / trades.length : null;
   let equity = 1000, peak = 1000, maxDrawdown = 0;
-  for (const trade of trades) {
+  const chronological = [...trades].sort((a, b) => (Date.parse(a.openedAt) || 0) - (Date.parse(b.openedAt) || 0));
+  for (const trade of chronological) {
     equity += trade.net;
     peak = Math.max(peak, equity);
     maxDrawdown = Math.max(maxDrawdown, peak > 0 ? (peak - equity) / peak * 100 : 0);
@@ -297,54 +304,65 @@ async function runBacktest({ marketsPerAsset = 120 } = {}) {
       Object.entries(frames).map(([k, v]) => k + "=" + v.length).join(" ") + "\n");
 
     const quotes = await getEntryQuotes(markets);
-    const outcomes = markets.map(market => {
-      const entryTime = market.openTs + ENTRY_OFFSET_SECONDS;
-      const quote = quotes.get(market.ticker);
-      const analysis = analyseAt(frames, entryTime);
-      if (!analysis.lockCandidate) return { type: "no_signal", reason: analysis.reason || "NOT_QUALIFIED", quoteAvailable: Boolean(quote) };
-      if (!quote) return { type: "no_quote", quoteAvailable: false };
-      const isYes = analysis.direction === "BUY";
-      const entry = isYes ? quote.yesAsk : 1 - quote.yesBid;
-      if (!(entry > 0 && entry < 1)) return { type: "no_quote" };
-      const fee = takerFee(entry);
-      const win = (isYes && String(market.result).toLowerCase() === "yes") ||
-        (!isYes && String(market.result).toLowerCase() === "no");
-      const net = (win ? 1 : 0) - entry - fee;
-      return {
-        type: "trade", asset: item.asset, ticker: market.ticker,
-        openedAt: new Date(market.openTs * 1000).toISOString(),
-        direction: analysis.direction, setup: analysis.setup, score: analysis.score,
-        result: String(market.result).toLowerCase(), entry: Number(entry.toFixed(4)),
-        spread: Number(quote.spread.toFixed(4)), fee, win, net: Number(net.toFixed(4)), quoteAvailable: true
+    const entryVariants = {};
+    for (const offset of ENTRY_OFFSETS_SECONDS) {
+      const variantName = offset === 180 ? "minute3" : "minute4";
+      const outcomes = markets.map(market => {
+        const entryTime = market.openTs + offset;
+        const quotePair = quotes.get(market.ticker);
+        const quote = quotePair && quotePair[variantName];
+        const analysis = analyseAt(frames, entryTime);
+        if (!analysis.lockCandidate) return { type: "no_signal", reason: analysis.reason || "NOT_QUALIFIED", quoteAvailable: Boolean(quote) };
+        if (!quote) return { type: "no_quote", quoteAvailable: false };
+        const isYes = analysis.direction === "BUY";
+        const entry = isYes ? quote.yesAsk : 1 - quote.yesBid;
+        if (!(entry > 0 && entry < 1)) return { type: "no_quote", quoteAvailable: false };
+        const fee = takerFee(entry);
+        const win = (isYes && String(market.result).toLowerCase() === "yes") ||
+          (!isYes && String(market.result).toLowerCase() === "no");
+        const net = (win ? 1 : 0) - entry - fee;
+        return {
+          type: "trade", asset: item.asset, ticker: market.ticker,
+          openedAt: new Date(market.openTs * 1000).toISOString(),
+          direction: analysis.direction, setup: analysis.setup, score: analysis.score,
+          result: String(market.result).toLowerCase(), entry: Number(entry.toFixed(4)),
+          spread: Number(quote.spread.toFixed(4)), fee, win, net: Number(net.toFixed(4)), quoteAvailable: true
+        };
+      });
+      const trades = outcomes.filter(x => x.type === "trade");
+      const noQuote = outcomes.filter(x => x.type === "no_quote").length;
+      entryVariants[variantName] = {
+        marketsWithQualifiedSignal: trades.length + noQuote,
+        signalsWithoutQuote: noQuote,
+        marketQuoteCoverage: Number((outcomes.filter(x => x.quoteAvailable).length / markets.length * 100).toFixed(1)),
+        noQualifiedSignal: outcomes.filter(x => x.type === "no_signal").length,
+        result: summarize(trades),
+        trades
       };
-    });
-    const trades = outcomes.filter(x => x.type === "trade");
-    const noSignal = outcomes.filter(x => x.type === "no_signal").length;
-    const noQuote = outcomes.filter(x => x.type === "no_quote").length;
+    }
     reports.push({
       asset: item.asset, series: item.series, marketsFetched: markets.length,
-      marketsWithQualifiedSignal: trades.length + noQuote,
-      signalsWithoutQuote: outcomes.filter(x => x.type === "no_quote").length,
-      marketQuoteCoverage: Number((outcomes.filter(x => x.quoteAvailable).length / markets.length * 100).toFixed(1)),
-      noQualifiedSignal: noSignal,
-      result: summarize(trades), trades
+      entryVariants
     });
   }
-  const allTrades = reports.flatMap(x => x.trades || []);
+  const allMinute3 = reports.flatMap(x => x.entryVariants && x.entryVariants.minute3 ? x.entryVariants.minute3.trades : []);
+  const allMinute4 = reports.flatMap(x => x.entryVariants && x.entryVariants.minute4 ? x.entryVariants.minute4.trades : []);
   const output = {
     generatedAt: new Date().toISOString(),
     methodology: {
       strategy: "Production V5 lockCandidate rules; learning adjustment disabled to prevent look-ahead",
-      entry: "Kalshi YES ask / implied NO ask from YES bid at the start of minute 3 (180 seconds after market open)",
+      entry: "Separate minute-3 and minute-4 variants; Kalshi YES ask / implied NO ask at the start of the selected minute",
       settlement: "Actual Kalshi settled result",
       fee: "Standard taker fee formula 0.07 × contracts × P × (1-P), rounded up to $0.0001; multiplier 1",
       position: "One contract per qualified signal; held to settlement",
       underlying: "Coinbase spot candles used for signal inputs; Kalshi settlement uses the contract's stated CF Benchmarks methodology",
       limitations: "Historical quote candles do not include executable size or full depth; Coinbase is a spot proxy, not CF Benchmarks; no queue position or market impact model."
     },
-    byAsset: reports.map(({ trades, ...rest }) => rest),
-    overall: summarize(allTrades),
-    tradeCount: allTrades.length
+    byAsset: reports,
+    overallMinute3: summarize(allMinute3),
+    overallMinute4: summarize(allMinute4),
+    tradeCountMinute3: allMinute3.length,
+    tradeCountMinute4: allMinute4.length
   };
   console.log("\nSTRIKELINE V5 HISTORICAL BACKTEST SUMMARY");
   console.log(JSON.stringify(output, null, 2));
