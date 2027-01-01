@@ -626,7 +626,11 @@ function refreshV5Analysis(asset) {
   const key = analysis.direction === "WAIT" ? "WAIT" : analysis.setup + "_" + analysis.direction;
   if (key !== lastSignal[asset]) {
     lastSignal[asset] = key;
-    if (analysis.direction !== "WAIT" && analysis.score >= 60) createProofTrade(asset, analysis);
+    // Proof trades must match the dashboard's qualified lock criteria.
+    // Do not contaminate the measured sample with EARLY/READY signals.
+    if (analysis.direction !== "WAIT" && analysis.score >= 82 && analysis.flipRisk <= 25) {
+      createProofTrade(asset, analysis);
+    }
   }
 }
 function v3Probability(asset, setup, direction) {
