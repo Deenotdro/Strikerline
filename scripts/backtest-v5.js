@@ -67,7 +67,7 @@ function pattern(rows) {
 function analyseAt(frames, entryTime) {
   const available = {};
   for (const [name, seconds] of Object.entries(TIMEFRAMES)) {
-    available[name] = (frames[name] || []).filter(c => c.time + seconds <= entryTime);
+    available[name] = (frames[name] || []).filter(c => c.time + seconds <= entryTime).slice(-100);
     const last = available[name].at(-1);
     if (!last || entryTime - (last.time + seconds) > seconds * 2) return { direction: "WAIT", lockCandidate: false, reason: "STALE_OR_MISSING_" + name };
   }
