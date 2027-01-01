@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { takerFee, analyseAt, parseEntryQuote, summarize } = require("../scripts/backtest-v5");
+const { takerFee, analyseAt, parseEntryQuote, summarize, chronologicalSplit } = require("../scripts/backtest-v5");
 
 test("uses standard one-contract taker fee with centicent rounding", () => {
   assert.equal(takerFee(0.5), 0.0175);
@@ -42,6 +42,17 @@ test("uses the minute-three quote and does not select an earlier candle", () => 
   assert.equal(minute4.yesAsk, 0.61);
   assert.ok(Math.abs(quote.spread - 0.02) < 1e-12);
   assert.equal(parseEntryQuote([], market), null);
+});
+
+
+test("splits historical trades chronologically into older training and newer validation samples", () => {
+  const trades = Array.from({ length: 10 }, (_, i) => ({
+    openedAt: new Date(1000 * (10 - i)).toISOString(),
+    entry: 0.4, fee: 0.01, win: i % 2 === 0, net: i % 2 === 0 ? 0.59 : -0.41
+  }));
+  const split = chronologicalSplit(trades);
+  assert.equal(split.older70.trades, 7);
+  assert.equal(split.newer30.trades, 3);
 });
 
 test("summarizes contract P&L net of fees and reports break-even", () => {
