@@ -20,7 +20,7 @@ test("historical analysis excludes candles that had not closed at entry", () => 
     return { time: start + i * interval, open: close - 0.5, close, high: close + 0.2, low: close - 0.7, volume: 1 };
   });
   const frames = {
-    "1m": make(60, 100, 84000).concat([{ time: 90000, open: 200, close: 201, high: 201.2, low: 199.8, volume: 1 }]),
+    "1m": [{ time: 83940, open: 1e9, close: 1e9, high: 1e9 + 1, low: 1e9 - 1, volume: 1 }, ...make(60, 100, 84000), { time: 90000, open: 200, close: 201, high: 201.2, low: 199.8, volume: 1 }],
     "5m": make(300, 100, 60000),
     "15m": make(900, 100, 0)
   };
