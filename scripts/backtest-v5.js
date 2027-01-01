@@ -251,6 +251,21 @@ async function getEntryQuotes(markets) {
   return quotes;
 }
 
+function chronologicalSplit(trades) {
+  const ordered = [...trades].sort((a, b) => Date.parse(a.openedAt) - Date.parse(b.openedAt));
+  const cut = Math.floor(ordered.length * 0.7);
+  return { older70: summarize(ordered.slice(0, cut)), newer30: summarize(ordered.slice(cut)) };
+}
+function groupedSummary(trades, keyFn) {
+  const groups = new Map();
+  for (const trade of trades) {
+    const key = keyFn(trade);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(trade);
+  }
+  return Object.fromEntries([...groups.entries()].map(([key, rows]) => [key, summarize(rows)]));
+}
+
 function summarize(trades) {
   const wins = trades.filter(t => t.win);
   const losses = trades.filter(t => !t.win);
@@ -337,11 +352,17 @@ async function runBacktest({ marketsPerAsset = 500 } = {}) {
         marketQuoteCoverage: Number((outcomes.filter(x => x.quoteAvailable).length / markets.length * 100).toFixed(1)),
         noQualifiedSignal: outcomes.filter(x => x.type === "no_signal").length,
         result: summarize(trades),
+        chronologicalSplit: chronologicalSplit(trades),
+        bySetup: groupedSummary(trades, t => t.setup),
+        byDirection: groupedSummary(trades, t => t.direction),
+        byEntryPriceBand: groupedSummary(trades, t => t.entry < 0.25 ? "<25c" : t.entry < 0.5 ? "25-50c" : t.entry < 0.75 ? "50-75c" : ">=75c"),
         trades
       };
     }
     reports.push({
       asset: item.asset, series: item.series, marketsFetched: markets.length,
+      sampleStart: new Date(minOpen * 1000).toISOString(),
+      sampleEnd: new Date(maxClose * 1000).toISOString(),
       entryVariants
     });
   }
@@ -358,9 +379,18 @@ async function runBacktest({ marketsPerAsset = 500 } = {}) {
       underlying: "Coinbase spot candles used for signal inputs; Kalshi settlement uses the contract's stated CF Benchmarks methodology",
       limitations: "Historical quote candles do not include executable size or full depth; Coinbase is a spot proxy, not CF Benchmarks; no queue position or market impact model."
     },
-    byAsset: reports,
+    byAsset: reports.map(report => {
+      const entryVariants = {};
+      for (const [name, variant] of Object.entries(report.entryVariants || {})) {
+        const { trades, ...summary } = variant;
+        entryVariants[name] = summary;
+      }
+      return { ...report, entryVariants };
+    }),
     overallMinute3: summarize(allMinute3),
     overallMinute4: summarize(allMinute4),
+    walkForwardMinute3: chronologicalSplit(allMinute3),
+    walkForwardMinute4: chronologicalSplit(allMinute4),
     tradeCountMinute3: allMinute3.length,
     tradeCountMinute4: allMinute4.length
   };
