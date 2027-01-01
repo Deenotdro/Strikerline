@@ -360,4 +360,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { takerFee, analyseAt, summarize, runBacktest };
+module.exports = { takerFee, analyseAt, parseEntryQuote, summarize, runBacktest };
