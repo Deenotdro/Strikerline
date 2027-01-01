@@ -1,6 +1,7 @@
 
 const express = require("express");
 const learner = require("./learning");
+const learnerV5 = require("./learning-v5");
 const kalshi = require("./kalshi");
 const app = express();
 const PORT = process.env.PORT || 10000;
@@ -138,7 +139,7 @@ async function updateCandles(asset) {
   market[asset].candlesByTimeframe = byFrame;
   market[asset].candles = byFrame["1m"];
   market[asset].candlesUpdatedAt = Date.now();
-  analyze(asset);
+  refreshV5Analysis(asset);
 }
 
 function ema(values, period) {
@@ -193,7 +194,8 @@ function createProofTrade(asset, analysis) {
     flipRisk: analysis.flipRisk
   };
   proof.unshift(trade);
-  learner.recordSignal(trade);
+  trade.engineVersion = "v5";
+  learnerV5.recordSignal(trade);
   v4Save();
 
   if (proof.length > 1000) proof.pop();
@@ -357,7 +359,7 @@ function analyze(asset) {
     reasons = downReasons;
   }
 
-  const learningAdjustment = direction === "WAIT" ? 0 : learner.getAdjustment(asset, setup, direction);
+  const learningAdjustment = direction === "WAIT" ? 0 : learnerV5.getAdjustment(asset, setup, direction);
   score = Math.max(0, Math.min(99, score + learningAdjustment));
   const opposingEvidence = direction === "BUY" ? flipDown : direction === "SELL" ? flipUp : Math.max(flipUp, flipDown);
   const flipRisk = direction === "WAIT" ? 50 : Math.min(95, 15 + opposingEvidence * 18);
@@ -412,7 +414,8 @@ function resolveProofTrades() {
     trade.status = trade.pnl > 0 ? "WIN" :
       trade.pnl < 0 ? "LOSS" : "FLAT";
     trade.resolvedAt = now;
-    learner.resolveSignal(trade.id, trade.status, trade.pnl);
+    if (trade.engineVersion === "v5") learnerV5.resolveSignal(trade.id, trade.status, trade.pnl);
+    else learner.resolveSignal(trade.id, trade.status, trade.pnl);
     v4Save();
   }
 }
@@ -603,18 +606,29 @@ function v4Analysis(asset) {
   }
   const learningAdjustment = direction === "WAIT" ? 0 : learner.getAdjustment(asset, setup, direction);
   score = Math.max(0, Math.min(99, score + learningAdjustment));
+  const flipRisk = direction === "WAIT" ? 50 : Math.min(95, 15 + (direction === "BUY" ? flipDown : flipUp) * 18);
   return {
-    direction, setup, score, learningAdjustment,
+    direction, setup, score, learningAdjustment, flipRisk,
+    lockCandidate: direction !== "WAIT" && score >= 82 && flipRisk <= 25,
     confidence: score >= 82 ? "STRONG" : score >= 70 ? "READY" : score >= 60 ? "EARLY" : score ? "WEAK" : "NO TRADE",
     pattern: p, rsi: Number(currentRsi.toFixed(1)),
     bias: { m1: b1, m5: b5, m15: b15 }, sampleCounts: counts,
     support: lo, resistance: hi, reasons
   };
 }
+function refreshV5Analysis(asset) {
+  const analysis = v4Analysis(asset);
+  market[asset].analysis = analysis;
+  const key = analysis.direction === "WAIT" ? "WAIT" : analysis.setup + "_" + analysis.direction;
+  if (key !== lastSignal[asset]) {
+    lastSignal[asset] = key;
+    if (analysis.direction !== "WAIT" && analysis.score >= 60) createProofTrade(asset, analysis);
+  }
+}
 function v3Probability(asset, setup, direction) {
   // Empirical Coinbase spot-paper hit rate, NOT a Kalshi contract probability.
   // Beta(10,10) shrinkage reduces extreme estimates from small samples.
-  const stats = learner.getStats();
+  const stats = learnerV5.getStats();
   const group = (stats.groups || []).find(g =>
     g.asset === asset && g.setup === setup && g.direction === direction
   );
@@ -631,7 +645,7 @@ function v3Probability(asset, setup, direction) {
     note: "Historical spot-paper outcomes; not a calibrated Kalshi settlement probability."
   };
 }
-app.get("/api/v4", (req,res)=>{ res.set("Cache-Control","no-store"); const byAsset={}; for(const a of ASSETS) { byAsset[a]=v4Analysis(a); byAsset[a].probability=v3Probability(a,byAsset[a].setup,byAsset[a].direction); } const marketView={}; for(const [asset,m] of Object.entries(market)) { const {candles,candlesByTimeframe,...view}=m; marketView[asset]=view; } const done=proof.filter(t=>t.status!=="OPEN"),wins=done.filter(t=>t.status==="WIN").length; const pnl=done.reduce((s,t)=>s+(t.pnl||0),0); res.json({version:"5.0",markets:marketView,analysis:byAsset,proof:{total:proof.length,resolved:done.length,open:proof.filter(t=>t.status==="OPEN").length,wins,losses:done.filter(t=>t.status==="LOSS").length,winRate:done.length?Number((wins/done.length*100).toFixed(1)):0,pnl:Number(pnl.toFixed(2)),trades:proof.slice(0,50)},risk:{locked:V4_RISK.locked,reason:V4_RISK.reason,dailyPnl:V4_RISK.dailyPnl,dailyStop:30,lossStreak:V4_RISK.lossStreak,lossStreakStop:3},window:{remainingMs:900000-(Date.now()%900000),entryWindow:Math.floor((Date.now()%900000)/60000)>=3&&Math.floor((Date.now()%900000)/60000)<=4}}); });
+app.get("/api/v4", (req,res)=>{ res.set("Cache-Control","no-store"); const byAsset={}; for(const a of ASSETS) { byAsset[a]=v4Analysis(a); byAsset[a].probability=v3Probability(a,byAsset[a].setup,byAsset[a].direction); } const marketView={}; for(const [asset,m] of Object.entries(market)) { const {candles,candlesByTimeframe,...view}=m; marketView[asset]=view; } const v5Trades=proof.filter(t=>t.engineVersion==="v5"); const done=v5Trades.filter(t=>t.status!=="OPEN"),wins=done.filter(t=>t.status==="WIN").length; const pnl=done.reduce((s,t)=>s+(t.pnl||0),0); res.json({version:"5.0",markets:marketView,analysis:byAsset,proof:{total:v5Trades.length,legacyArchived:proof.length-v5Trades.length,resolved:done.length,open:v5Trades.filter(t=>t.status==="OPEN").length,wins,losses:done.filter(t=>t.status==="LOSS").length,winRate:done.length?Number((wins/done.length*100).toFixed(1)):0,pnl:Number(pnl.toFixed(2)),trades:v5Trades.slice(0,50)},risk:{locked:V4_RISK.locked,reason:V4_RISK.reason,dailyPnl:V4_RISK.dailyPnl,dailyStop:30,lossStreak:V4_RISK.lossStreak,lossStreakStop:3},window:{remainingMs:900000-(Date.now()%900000),entryWindow:Math.floor((Date.now()%900000)/60000)>=3&&Math.floor((Date.now()%900000)/60000)<=4}}); });
 app.get("/v4", (req,res)=>{ res.type("html").send([
 "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'><title>STRIKELINE V4</title><style>",
 "body{margin:0;padding:16px;background:#090909;color:#eee8dc;font:14px Arial}.logo{font: bold 30px Georgia;letter-spacing:5px;color:#d8b77a}.sub,.small{color:#a99c89;font-size:11px;line-height:1.7}.section{font:16px Georgia;color:#d8b77a;letter-spacing:2px;margin:24px 0 12px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px}.card{background:#151515;border:1px solid #49351e;border-radius:8px;padding:14px}.price,.stat{font-size:24px;margin:12px 0}.buy{color:#55c98d}.sell{color:#e0645d}.wait{color:#d8b77a}.pill{color:#d8b77a;border:1px solid #594326;border-radius:12px;padding:4px 7px;font-size:10px}.table{overflow:auto}table{width:100%;min-width:600px;border-collapse:collapse;font-size:11px}td,th{text-align:left;padding:9px;border-bottom:1px solid #30291f}th{color:#d8b77a}.foot{color:#817767;font-size:10px;line-height:1.7;margin-top:24px}</style></head><body>",
