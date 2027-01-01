@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { takerFee, analyseAt, parseEntryQuote, summarize, chronologicalSplit } = require("../scripts/backtest-v5");
+const { takerFee, analyseAt, parseEntryQuote, fairValueAt, normalCdf, summarize, chronologicalSplit } = require("../scripts/backtest-v5");
 
 test("uses standard one-contract taker fee with centicent rounding", () => {
   assert.equal(takerFee(0.5), 0.0175);
@@ -53,6 +53,26 @@ test("splits historical trades chronologically into older training and newer val
   const split = chronologicalSplit(trades);
   assert.equal(split.older70.trades, 7);
   assert.equal(split.newer30.trades, 3);
+});
+
+
+test("normal CDF is centered and symmetric", () => {
+  assert.ok(Math.abs(normalCdf(0) - 0.5) < 1e-7);
+  assert.ok(Math.abs(normalCdf(-2) - 0.02275) < 0.00002);
+  assert.ok(Math.abs(normalCdf(2) - 0.97725) < 0.00002);
+});
+
+test("strike-aware fair value uses only completed trailing candles", () => {
+  const candles = Array.from({ length: 100 }, (_, i) => {
+    const close = 100 + i * 0.1 + (i % 2 ? 0.03 : -0.03);
+    return { time: i * 60, open: close - 0.01, high: close + 0.02, low: close - 0.02, close, volume: 1 };
+  });
+  candles.push({ time: 6000, open: 1e9, high: 1e9, low: 1e9, close: 1e9, volume: 1 });
+  const current = candles[99].close;
+  const fair = fairValueAt({ "1m": candles }, 6000, 180, current);
+  assert.ok(fair);
+  assert.ok(Math.abs(fair.probabilityYes - 0.5) < 1e-7);
+  assert.equal(fair.remainingMinutes, 12);
 });
 
 test("summarizes contract P&L net of fees and reports break-even", () => {
