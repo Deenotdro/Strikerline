@@ -241,10 +241,17 @@ async function getMarketPages(path, series, limit, source, includeStatus) {
   while (collected.length < limit) {
     const remaining = Math.min(pageSize, limit - collected.length);
     const url = BASE_KALSHI + path + "?series_ticker=" + encodeURIComponent(series) +
-      (includeStatus ? "&status=settled" : "") + "&limit=" + remaining + "&mve_filter=exclude" +
+      (includeStatus ? "&status=settled" : "") + "&limit=" + remaining +
+      (includeStatus ? "&mve_filter=exclude" : "") +
       (cursor ? "&cursor=" + encodeURIComponent(cursor) : "");
     const payload = await getJson(url, "Kalshi " + source + " market list " + series);
-    const page = normalizeMarkets(payload.markets, source);
+    const rawMarkets = payload.markets || [];
+    const page = normalizeMarkets(rawMarkets, source);
+    if (source === "historical") {
+      process.stdout.write("[" + series + "] historical response keys=" + Object.keys(payload).join(",") +
+        " raw=" + rawMarkets.length + " normalized=" + page.length + " cursor=" + Boolean(payload.cursor) +
+        (rawMarkets[0] ? " sample=" + JSON.stringify({ ticker: rawMarkets[0].ticker, result: rawMarkets[0].result, open_time: rawMarkets[0].open_time, close_time: rawMarkets[0].close_time }) : "") + "\n");
+    }
     collected.push(...page);
     cursor = payload.cursor || "";
     if (!cursor || !page.length) break;
