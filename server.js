@@ -359,6 +359,367 @@ function analyze(asset) {
     reasons = downReasons;
   }
 
+  const learningAdjustment = direction === "WAIT" ? 0 : 
+const express = require("express");
+const learner = require("./learning");
+const learnerV5 = require("./learning-v5");
+const kalshi = require("./kalshi");
+const app = express();
+const PORT = process.env.PORT || 10000;
+
+app.use(express.json());
+
+const CRYPTO_ASSETS = ["BTC", "ETH", "XRP", "SOL", "DOGE"];
+const COMMODITY_SYMBOLS = { GOLD:"XAU", SILVER:"XAG", COPPER:"XCU-FUT", PLATINUM:"XPT", WTI:"WTIOIL-FUT" };
+const ASSETS = [...CRYPTO_ASSETS, ...Object.keys(COMMODITY_SYMBOLS)];
+const COMMODITY_API_BASE = "https://api.commoditypriceapi.com/v3";
+const commodityCache = { fetchedAt: 0, payload: null };
+let commodityInFlight = null;
+const COMMODITY_CACHE_MS = 120000; // 2-minute batch cache protects the 7-day trial quota.
+
+const BASE = "https://api.exchange.coinbase.com";
+const POSITION_SIZE = 100;
+const HOLD_TIME = 15 * 60 * 1000;
+
+const market = {};
+const proof = [];
+const lastSignal = {};
+
+for (const asset of ASSETS) {
+  market[asset] = {
+    price: null,
+    candles: [],
+    candlesByTimeframe: { "1m": [], "5m": [], "15m": [] },
+    analysis: null,
+    lastUpdate: null,
+    error: null,
+    source: COMMODITY_SYMBOLS[asset] ? "CommodityPriceAPI derived market reference" : "Coinbase spot",
+    feedStatus: "WAITING FOR DATA"
+  };
+  lastSignal[asset] = "WAIT";
+}
+
+async function getJSON(url) {
+  const response = await fetch(url, {
+    headers: { "User-Agent": "STRIKELINE/2.0" },
+    signal: AbortSignal.timeout(8000)
+  });
+
+  if (!response.ok) {
+    throw new Error("Market feed error: " + response.status);
+  }
+
+  return response.json();
+}
+
+async function updateCommodityData(asset) {
+  if (!process.env.COMMODITY_API_KEY) {
+    throw new Error("COMMODITY_API_KEY is missing from the server environment");
+  }
+  if (commodityCache.payload && Date.now() - commodityCache.fetchedAt < COMMODITY_CACHE_MS) {
+    const cachedRate = commodityCache.payload.rates && commodityCache.payload.rates[COMMODITY_SYMBOLS[asset]];
+    if (cachedRate != null) return applyCommodityRate(asset, commodityCache.payload);
+  }
+  if (!commodityInFlight) {
+    commodityInFlight = (async () => {
+      const symbols = Object.values(COMMODITY_SYMBOLS).join(",");
+      const url = COMMODITY_API_BASE + "/rates/latest?symbols=" + encodeURIComponent(symbols);
+      const response = await fetch(url, {
+        headers: { "x-api-key": process.env.COMMODITY_API_KEY, "User-Agent": "STRIKELINE/4.1" },
+        signal: AbortSignal.timeout(10000)
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const detail = payload.message || payload.error || ("HTTP " + response.status);
+        throw new Error("CommodityPriceAPI: " + detail);
+      }
+      if (!payload.rates || typeof payload.rates !== "object") {
+        throw new Error("CommodityPriceAPI returned no rates object");
+      }
+      commodityCache.payload = payload;
+      commodityCache.fetchedAt = Date.now();
+      return payload;
+    })().finally(() => { commodityInFlight = null; });
+  }
+  const payload = await commodityInFlight;
+  return applyCommodityRate(asset, payload);
+}
+
+function applyCommodityRate(asset, payload) {
+  const symbol = COMMODITY_SYMBOLS[asset];
+  const raw = payload.rates && payload.rates[symbol];
+  const price = typeof raw === "number" ? raw : Number(raw && raw.rate);
+  if (!Number.isFinite(price) || price <= 0) {
+    const unresolved = payload.unresolved && payload.unresolved[symbol];
+    throw new Error(unresolved && unresolved.message || ("No current rate returned for " + symbol));
+  }
+  const quoteTime = Number(payload.timestamp) || Math.floor(commodityCache.fetchedAt / 1000);
+  const quoteAge = Math.max(0, Date.now() - quoteTime * 1000);
+  market[asset].price = price;
+  market[asset].lastUpdate = quoteTime * 1000;
+  market[asset].fetchedAt = commodityCache.fetchedAt;
+  market[asset].feedStatus = quoteAge <= 600000 ? "LATEST PROVIDER REFERENCE" : "DELAYED PROVIDER REFERENCE";
+  market[asset].source = "CommodityPriceAPI · " + symbol + " · derived futures/market reference";
+  market[asset].error = null;
+  // This provider's intraday endpoint supplies sampled prices, not OHLC candles.
+  // Never fabricate candles or issue technical signals from a single price series.
+  market[asset].candles = [];
+  market[asset].analysis = {
+    direction: "WAIT",
+    setup: "NO INTRADAY OHLC",
+    score: 0,
+    reasons: ["Price feed connected; reliable intraday OHLC history is not included in this feed"]
+  };
+  return { fetchedAt: commodityCache.fetchedAt, price, quoteTime };
+}
+
+async function updatePrice(asset) {
+  if (COMMODITY_SYMBOLS[asset]) { await updateCommodityData(asset); return; }
+  const data = await getJSON(BASE + "/products/" + asset + "-USD/ticker");
+  market[asset].price = Number(data.price);
+  market[asset].lastUpdate = Date.now();
+  market[asset].fetchedAt = Date.now();
+  market[asset].feedStatus = "LIVE SPOT";
+  market[asset].error = null;
+}
+
+async function updateCandles(asset) {
+  if (COMMODITY_SYMBOLS[asset]) {
+    await updateCommodityData(asset);
+    return;
+  }
+  // Native exchange candles prevent thin synthetic 5m/15m histories.
+  const frames = { "1m": 60, "5m": 300, "15m": 900 };
+  const byFrame = {};
+  for (const [name, granularity] of Object.entries(frames)) {
+    const data = await getJSON(BASE + "/products/" + asset + "-USD/candles?granularity=" + granularity);
+    byFrame[name] = data.slice(0,100).reverse().map(c=>({
+      time:Number(c[0]),low:Number(c[1]),high:Number(c[2]),open:Number(c[3]),close:Number(c[4]),volume:Number(c[5])
+    }));
+  }
+  market[asset].candlesByTimeframe = byFrame;
+  market[asset].candles = byFrame["1m"];
+  market[asset].candlesUpdatedAt = Date.now();
+  refreshV5Analysis(asset);
+}
+
+function ema(values, period) {
+  if (values.length < period) return null;
+
+  const multiplier = 2 / (period + 1);
+  let result = values.slice(0, period)
+    .reduce((a, b) => a + b, 0) / period;
+
+  for (let i = period; i < values.length; i++) {
+    result = (values[i] - result) * multiplier + result;
+  }
+
+  return result;
+}
+
+function rsi(values, period = 14) {
+  if (values.length < period + 1) return 50;
+
+  let gains = 0;
+  let losses = 0;
+
+  for (let i = values.length - period; i < values.length; i++) {
+    const change = values[i] - values[i - 1];
+    if (change > 0) gains += change;
+    else losses += Math.abs(change);
+  }
+
+  if (losses === 0) return 100;
+
+  const rs = gains / losses;
+  return 100 - 100 / (1 + rs);
+}
+
+function createProofTrade(asset, analysis) {
+  const price = market[asset].price;
+  if (!price || price <= 0) return;
+
+  const trade = {
+    id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+    asset,
+    setup: analysis.setup,
+    direction: analysis.direction,
+    score: analysis.score,
+    entry: price,
+    exit: null,
+    pnl: null,
+    returnPct: null,
+    createdAt: Date.now(),
+    expiresAt: Date.now() + HOLD_TIME,
+    status: "OPEN",
+    flipRisk: analysis.flipRisk
+  };
+  proof.unshift(trade);
+  trade.engineVersion = "v5";
+  learnerV5.recordSignal(trade);
+  v4Save();
+
+  if (proof.length > 1000) proof.pop();
+}
+
+function analyze(asset) {
+  const candles = market[asset].candles;
+  const closes = candles.map(c => c.close);
+
+  if (closes.length < 30) {
+    market[asset].analysis = {
+      direction: "WAIT",
+      setup: "COLLECTING DATA",
+      score: 0,
+      reasons: ["Collecting candle history"]
+    };
+    return;
+  }
+
+  const last = candles[candles.length - 1];
+  const previous = candles[candles.length - 2];
+  const before = candles[candles.length - 3];
+
+  const fast = ema(closes, 9);
+  const slow = ema(closes, 21);
+  const oldFast = ema(closes.slice(0, -1), 9);
+  const currentRSI = rsi(closes);
+
+  const recentMove = last.close - previous.close;
+  const priorMove = previous.close - before.close;
+
+  const bullishCandle =
+    last.close > last.open &&
+    last.close > previous.close;
+
+  const bearishCandle =
+    last.close < last.open &&
+    last.close < previous.close;
+
+  const lowerWick =
+    Math.min(last.open, last.close) - last.low;
+
+  const upperWick =
+    last.high - Math.max(last.open, last.close);
+
+  const candleRange = Math.max(last.high - last.low, 0.0000001);
+
+  const bullishHammer =
+    lowerWick / candleRange > 0.45 && bullishCandle;
+
+  const bearishStar =
+    upperWick / candleRange > 0.45 && bearishCandle;
+
+  const bullishCross = oldFast <= slow && fast > slow;
+  const bearishCross = oldFast >= slow && fast < slow;
+
+  let flipUp = 0;
+  let flipDown = 0;
+  let rideUp = 0;
+  let rideDown = 0;
+
+  const upReasons = [];
+  const downReasons = [];
+
+  // FLIP HUNTER: reversal evidence
+  if (recentMove > 0 && priorMove < 0) {
+    flipUp++;
+    upReasons.push("Momentum turned upward");
+  }
+
+  if (bullishHammer) {
+    flipUp++;
+    upReasons.push("Bullish rejection wick");
+  }
+
+  if (currentRSI < 40 && recentMove > 0) {
+    flipUp++;
+    upReasons.push("RSI recovery");
+  }
+
+  if (bullishCross) {
+    flipUp++;
+    upReasons.push("EMA bullish crossover");
+  }
+
+  if (recentMove < 0 && priorMove > 0) {
+    flipDown++;
+    downReasons.push("Momentum turned downward");
+  }
+
+  if (bearishStar) {
+    flipDown++;
+    downReasons.push("Bearish rejection wick");
+  }
+
+  if (currentRSI > 60 && recentMove < 0) {
+    flipDown++;
+    downReasons.push("RSI weakening");
+  }
+
+  if (bearishCross) {
+    flipDown++;
+    downReasons.push("EMA bearish crossover");
+  }
+
+  // RIDE HUNTER: trend continuation evidence
+  if (fast > slow && last.close > fast) {
+    rideUp++;
+    upReasons.push("Price above bullish EMA trend");
+  }
+
+  if (fast < slow && last.close < fast) {
+    rideDown++;
+    downReasons.push("Price below bearish EMA trend");
+  }
+
+  if (recentMove > 0 && priorMove > 0) {
+    rideUp++;
+    upReasons.push("Consecutive upward candles");
+  }
+
+  if (recentMove < 0 && priorMove < 0) {
+    rideDown++;
+    downReasons.push("Consecutive downward candles");
+  }
+
+  if (currentRSI >= 50 && currentRSI <= 70 && fast > slow) {
+    rideUp++;
+    upReasons.push("Bullish RSI confirmation");
+  }
+
+  if (currentRSI <= 50 && currentRSI >= 30 && fast < slow) {
+    rideDown++;
+    downReasons.push("Bearish RSI confirmation");
+  }
+
+  let direction = "WAIT";
+  let setup = "NO SETUP";
+  let score = 0;
+  let reasons = ["No confirmed setup"];
+
+  if (flipUp >= 2 && flipUp > flipDown) {
+    direction = "BUY";
+    setup = "FLIP UP";
+    score = Math.min(95, 55 + flipUp * 10);
+    reasons = upReasons;
+  } else if (flipDown >= 2 && flipDown > flipUp) {
+    direction = "SELL";
+    setup = "FLIP DOWN";
+    score = Math.min(95, 55 + flipDown * 10);
+    reasons = downReasons;
+  } else if (rideUp >= 2 && rideUp > rideDown) {
+    direction = "BUY";
+    setup = "RIDE UP";
+    score = Math.min(95, 50 + rideUp * 10);
+    reasons = upReasons;
+  } else if (rideDown >= 2 && rideDown > rideUp) {
+    direction = "SELL";
+    setup = "RIDE DOWN";
+    score = Math.min(95, 50 + rideDown * 10);
+    reasons = downReasons;
+  }
+
   const learningAdjustment = direction === "WAIT" ? 0 : learnerV5.getAdjustment(asset, setup, direction);
   score = Math.max(0, Math.min(99, score + learningAdjustment));
   const opposingEvidence = direction === "BUY" ? flipDown : direction === "SELL" ? flipUp : Math.max(flipUp, flipDown);
@@ -604,7 +965,7 @@ function v4Analysis(asset) {
     direction = "WAIT"; setup = p === "DOJI" ? "DOJI / WAIT" : "TIMEFRAME CONFLICT"; score = 0;
     reasons = ["Setup vetoed by indecision or 1m/5m conflict"];
   }
-  const learningAdjustment = direction === "WAIT" ? 0 : learner.getAdjustment(asset, setup, direction);
+  const learningAdjustment = direction === "WAIT" ? 0 : learnerV5.getAdjustment(asset, setup, direction);
   score = Math.max(0, Math.min(99, score + learningAdjustment));
   const flipRisk = direction === "WAIT" ? 50 : Math.min(95, 15 + (direction === "BUY" ? flipDown : flipUp) * 18);
   return {
