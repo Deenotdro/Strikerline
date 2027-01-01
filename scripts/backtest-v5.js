@@ -224,19 +224,29 @@ function quoteValue(obj) {
 }
 
 async function getMarkets(series, limit) {
-  const url = BASE_KALSHI + "/markets?series_ticker=" + encodeURIComponent(series) +
-    "&status=settled&limit=" + limit + "&mve_filter=exclude";
-  const payload = await getJson(url, "Kalshi market list " + series);
-  return (payload.markets || []).filter(m => {
-    const result = String(m.result || "").toLowerCase();
-    return result === "yes" || result === "no";
-  }).map(m => {
-    const close = seconds(m.close_time || m.expected_expiration_time || m.latest_expiration_time);
-    const open = seconds(m.open_time) ?? (close == null ? null : close - HOLD_SECONDS);
-    return { ...m, openTs: open, closeTs: close };
-  }).filter(m => m.openTs != null && m.closeTs != null && m.closeTs - m.openTs >= 840 && m.closeTs - m.openTs <= 960)
-    .sort((a, b) => b.openTs - a.openTs)
-    .slice(0, limit);
+  const collected = [];
+  let cursor = "";
+  const pageSize = 500;
+  while (collected.length < limit) {
+    const remaining = Math.min(pageSize, limit - collected.length);
+    const url = BASE_KALSHI + "/markets?series_ticker=" + encodeURIComponent(series) +
+      "&status=settled&limit=" + remaining + "&mve_filter=exclude" +
+      (cursor ? "&cursor=" + encodeURIComponent(cursor) : "");
+    const payload = await getJson(url, "Kalshi market list " + series);
+    const page = (payload.markets || []).filter(m => {
+      const result = String(m.result || "").toLowerCase();
+      return result === "yes" || result === "no";
+    }).map(m => {
+      const close = seconds(m.close_time || m.expected_expiration_time || m.latest_expiration_time);
+      const open = seconds(m.open_time) ?? (close == null ? null : close - HOLD_SECONDS);
+      return { ...m, openTs: open, closeTs: close };
+    }).filter(m => m.openTs != null && m.closeTs != null && m.closeTs - m.openTs >= 840 && m.closeTs - m.openTs <= 960);
+    collected.push(...page);
+    cursor = payload.cursor || "";
+    if (!cursor || !page.length) break;
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  return collected.sort((a, b) => b.openTs - a.openTs).slice(0, limit);
 }
 
 async function getCoinbaseCandles(product, granularity, start, end) {
