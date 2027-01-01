@@ -4,7 +4,8 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "prestart": "node --check server.js && node --check kalshi.js && node --check learning.js && node --check learning-v5.js"
+    "prestart": "node --check server.js && node --check kalshi.js && node --check learning.js && node --check learning-v5.js",
+    "test": "node --test"
   },
   "dependencies": {
     "express": "^4.21.2"
