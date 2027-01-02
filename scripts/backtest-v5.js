@@ -557,7 +557,7 @@ async function runBacktest({ marketsPerAsset = 500 } = {}) {
 
 if (require.main === module) {
   const arg = process.argv.find(x => x.startsWith("--markets="));
-  const marketsPerAsset = arg ? Math.max(10, Math.min(500, Number(arg.split("=")[1]) || 120)) : 500;
+  const marketsPerAsset = arg ? Math.max(10, Math.min(1000, Number(arg.split("=")[1]) || 120)) : 500;
   runBacktest({ marketsPerAsset }).catch(error => {
     console.error("Backtest failed:", error && error.stack || error);
     process.exitCode = 1;
