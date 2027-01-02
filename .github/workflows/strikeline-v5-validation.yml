@@ -21,8 +21,11 @@ jobs:
           node --check kalshi.js
           node --check learning.js
           node --check learning-v5.js
+          node --check scripts/probe-kalshi-archive.js
       - name: Run automated regression tests
         run: npm test
+      - name: Probe Kalshi historical archive and archived quote candles
+        run: npm run probe:archive
       - name: Run Kalshi execution-aware historical backtest
         run: npm run backtest:v5 -- --markets=1000
       - name: Check V5 browser JavaScript
