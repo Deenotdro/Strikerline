@@ -1,0 +1,40 @@
+name: STRIKELINE V5 validation
+
+on:
+  push:
+    branches: [strikeline-v5-rebuild]
+  pull_request:
+    branches: [main]
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Check backend JavaScript
+        run: |
+          node --check server.js
+          node --check kalshi.js
+          node --check learning.js
+          node --check learning-v5.js
+          node --check scripts/probe-kalshi-archive.js
+      - name: Run automated regression tests
+        run: npm test
+      - name: Probe Kalshi historical archive and archived quote candles
+        run: npm run probe:archive
+      - name: Run Kalshi execution-aware historical backtest
+        run: npm run backtest:v5 -- --markets=1000
+      - name: Check V5 browser JavaScript
+        run: |
+          node <<'NODE'
+          const fs = require('fs');
+          const html = fs.readFileSync('public/v5.html', 'utf8');
+          const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gi)];
+          if (scripts.length !== 1) throw new Error('Expected exactly one inline script');
+          new Function(scripts[0][1]);
+          console.log('V5 inline JavaScript syntax OK');
+          NODE

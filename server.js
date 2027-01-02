@@ -1,6 +1,7 @@
 
 const express = require("express");
 const learner = require("./learning");
+const learnerV5 = require("./learning-v5");
 const kalshi = require("./kalshi");
 const app = express();
 const PORT = process.env.PORT || 10000;
@@ -27,6 +28,7 @@ for (const asset of ASSETS) {
   market[asset] = {
     price: null,
     candles: [],
+    candlesByTimeframe: { "1m": [], "5m": [], "15m": [] },
     analysis: null,
     lastUpdate: null,
     error: null,
@@ -125,11 +127,20 @@ async function updateCandles(asset) {
     await updateCommodityData(asset);
     return;
   }
-  const data = await getJSON(BASE + "/products/" + asset + "-USD/candles?granularity=60");
-  market[asset].candles = data.slice(0,100).reverse().map(c=>({
-    time:Number(c[0]),low:Number(c[1]),high:Number(c[2]),open:Number(c[3]),close:Number(c[4]),volume:Number(c[5])
-  }));
-  analyze(asset);
+  // Use native exchange candles for each timeframe; do not synthesize higher
+  // timeframe trends from a short 1m sample.
+  const frames = { "1m": 60, "5m": 300, "15m": 900 };
+  const byFrame = {};
+  for (const [name, granularity] of Object.entries(frames)) {
+    const data = await getJSON(BASE + "/products/" + asset + "-USD/candles?granularity=" + granularity);
+    byFrame[name] = data.slice(0,100).reverse().map(c=>({
+      time:Number(c[0]),low:Number(c[1]),high:Number(c[2]),open:Number(c[3]),close:Number(c[4]),volume:Number(c[5])
+    }));
+  }
+  market[asset].candlesByTimeframe = byFrame;
+  market[asset].candles = byFrame["1m"];
+  market[asset].candlesUpdatedAt = Date.now();
+  refreshV5Analysis(asset);
 }
 
 function ema(values, period) {
@@ -166,7 +177,7 @@ function rsi(values, period = 14) {
 
 function createProofTrade(asset, analysis) {
   const price = market[asset].price;
-  if (!price || price <= 0) return;
+  if (!price || price <= 0 || Date.now() - (market[asset].lastUpdate || 0) > 15000) return;
 
   const trade = {
     id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
@@ -183,8 +194,9 @@ function createProofTrade(asset, analysis) {
     status: "OPEN",
     flipRisk: analysis.flipRisk
   };
+  trade.engineVersion = "v5";
   proof.unshift(trade);
-  learner.recordSignal(trade);
+  learnerV5.recordSignal(trade);
   v4Save();
 
   if (proof.length > 1000) proof.pop();
@@ -391,7 +403,7 @@ function resolveProofTrades() {
     }
 
     const exit = market[trade.asset].price;
-    if (!exit || !trade.entry) continue;
+    if (!exit || !trade.entry || Date.now() - (market[trade.asset].lastUpdate || 0) > 15000) continue;
 
     const movement = (exit - trade.entry) / trade.entry;
     const signedMovement =
@@ -403,7 +415,8 @@ function resolveProofTrades() {
     trade.status = trade.pnl > 0 ? "WIN" :
       trade.pnl < 0 ? "LOSS" : "FLAT";
     trade.resolvedAt = now;
-    learner.resolveSignal(trade.id, trade.status, trade.pnl);
+    if (trade.engineVersion === "v5") learnerV5.resolveSignal(trade.id, trade.status, trade.pnl);
+    else learner.resolveSignal(trade.id, trade.status, trade.pnl);
     v4Save();
   }
 }
@@ -489,7 +502,7 @@ async function refreshCandles() {
 }
 
 setInterval(refreshPrices, 2000);
-setInterval(refreshCandles, 15000);
+setInterval(refreshCandles, 60000);
 
 refreshPrices();
 refreshCandles();
@@ -517,10 +530,14 @@ app.get("/api/health", (req, res) => {
     commodityProvider: process.env.COMMODITY_API_KEY ? "CommodityPriceAPI · batched derived reference feed · 2-minute cache" : "CommodityPriceAPI · API key missing",
     commoditySignalStatus: "WAIT until reliable intraday OHLC history is available; sampled prices are not OHLC candles",
     priceRefresh: "2 seconds",
-    analysisRefresh: "15 seconds",
+    analysisRefresh: "60 seconds · native 1m/5m/15m candles",
     proofEngine: true,
     realTrading: false
   });
+});
+
+app.get("/v5", (req, res) => {
+  res.sendFile(require("path").join(__dirname, "public", "v5.html"));
 });
 
 app.get("/", (req, res) => {
@@ -538,11 +555,88 @@ v4Load();
 function v4Aggregate(rows, mins) { const out={}; for(const c of rows){const k=Math.floor(c.time/(mins*60))*(mins*60); if(!out[k]) out[k]={time:k,open:c.open,high:c.high,low:c.low,close:c.close,volume:c.volume}; else {out[k].high=Math.max(out[k].high,c.high);out[k].low=Math.min(out[k].low,c.low);out[k].close=c.close;out[k].volume+=c.volume;}} return Object.keys(out).sort().map(k=>out[k]); }
 function v4Bias(rows) { if(rows.length<25)return "UNKNOWN"; const v=rows.map(c=>c.close), a=ema(v,9), b=ema(v,21), p=v[v.length-1]; return a>b&&p>a?"UP":a<b&&p<a?"DOWN":"NEUTRAL"; }
 function v4Pattern(rows) { if(rows.length<2)return "NONE"; const c=rows[rows.length-1],p=rows[rows.length-2],r=Math.max(c.high-c.low,1e-10),body=Math.abs(c.close-c.open),lo=Math.min(c.open,c.close)-c.low,hi=c.high-Math.max(c.open,c.close); if(body/r<.1)return "DOJI"; if(lo/r>.48&&hi/r<.22&&c.close>c.open)return "HAMMER"; if(hi/r>.48&&lo/r<.22&&c.close<p.close)return "SHOOTING STAR"; if(c.close>c.open&&p.close<p.open&&c.close>p.open&&c.open<p.close)return "BULLISH ENGULFING"; if(c.close<c.open&&p.close>p.open&&c.close<p.open&&c.open>p.close)return "BEARISH ENGULFING"; return "NONE"; }
-function v4Analysis(asset) { const rows=market[asset].candles||[]; if(rows.length<35)return {direction:"WAIT",setup:"COLLECTING DATA",score:0,confidence:"INSUFFICIENT"}; const five=v4Aggregate(rows,5),fifteen=v4Aggregate(rows,15),b1=v4Bias(rows),b5=v4Bias(five),b15=v4Bias(fifteen),p=v4Pattern(rows),cl=rows.map(c=>c.close),r=rsi(cl),fast=ema(cl,9),slow=ema(cl,21),last=rows[rows.length-1],recent=rows.slice(-21,-1),hi=Math.max(...recent.map(c=>c.high)),lo=Math.min(...recent.map(c=>c.low)); let up=0,down=0,flipUp=0,flipDown=0; const ur=[],dr=[]; if(b1==="UP"){up++;ur.push("1m trend up");} if(b1==="DOWN"){down++;dr.push("1m trend down");} if(b5==="UP"){up++;ur.push("5m confirms up");} if(b5==="DOWN"){down++;dr.push("5m confirms down");} if(b15==="UP")up++; if(b15==="DOWN")down++; if(p==="HAMMER"||p==="BULLISH ENGULFING"){flipUp+=2;ur.push(p);} if(p==="SHOOTING STAR"||p==="BEARISH ENGULFING"){flipDown+=2;dr.push(p);} if(last.low<lo&&last.close>lo){flipUp+=2;ur.push("Failed breakdown reclaim");} if(last.high>hi&&last.close<hi){flipDown+=2;dr.push("Failed breakout rejection");} if(last.close>hi)up++; if(last.close<lo)down++; if(r>=50&&r<70&&fast>slow)up++; if(r<=50&&r>30&&fast<slow)down++; let direction="WAIT",setup="NO SETUP",score=0,reasons=["No aligned setup"]; if(flipUp>=2&&b1!=="DOWN"&&b5!=="DOWN"&&flipUp>flipDown){direction="BUY";setup="FLIP UP";score=Math.min(95,55+flipUp*7);reasons=ur;} else if(flipDown>=2&&b1!=="UP"&&b5!=="UP"&&flipDown>flipUp){direction="SELL";setup="FLIP DOWN";score=Math.min(95,55+flipDown*7);reasons=dr;} else if(up>=3&&b1==="UP"&&b5==="UP"&&up>down){direction="BUY";setup="RIDE UP";score=Math.min(95,50+up*8);reasons=ur;} else if(down>=3&&b1==="DOWN"&&b5==="DOWN"&&down>up){direction="SELL";setup="RIDE DOWN";score=Math.min(95,50+down*8);reasons=dr;} if(p==="DOJI"||((b1==="UP"&&b5==="DOWN")||(b1==="DOWN"&&b5==="UP"))){direction="WAIT";setup=p==="DOJI"?"DOJI / WAIT":"TIMEFRAME CONFLICT";score=0;reasons=["Setup vetoed by indecision or timeframe conflict"];} const learningAdjustment = direction === "WAIT" ? 0 : learner.getAdjustment(asset, setup, direction); score = Math.max(0, Math.min(99, score + learningAdjustment)); return {direction,setup,score,learningAdjustment,confidence:score>=82?"STRONG":score>=70?"READY":score>=60?"EARLY":score?"WEAK":"NO TRADE",pattern:p,rsi:Number(r.toFixed(1)),bias:{m1:b1,m5:b5,m15:b15},support:lo,resistance:hi,reasons}; }
+function v4Analysis(asset) {
+  if (COMMODITY_SYMBOLS[asset]) return { direction: "WAIT", setup: "NO INTRADAY OHLC", score: 0, confidence: "NO SIGNAL", pattern: "NONE", bias: { m1: "UNKNOWN", m5: "UNKNOWN", m15: "UNKNOWN" }, reasons: ["Commodity reference feed does not provide verified intraday OHLC candles; excluded from technical signals"] };
+  const candleAgeMs = Date.now() - (market[asset].candlesUpdatedAt || 0);
+  if (candleAgeMs > 120000) return { direction: "WAIT", setup: "STALE CANDLE DATA", score: 0, confidence: "DATA STALE", pattern: "NONE", bias: { m1: "UNKNOWN", m5: "UNKNOWN", m15: "UNKNOWN" }, reasons: ["Native candle feed has not refreshed within 2 minutes; no new signals allowed"] };
+  const frames = market[asset].candlesByTimeframe || {};
+  const rows = frames["1m"] || market[asset].candles || [];
+  const five = frames["5m"] || [];
+  const fifteen = frames["15m"] || [];
+  const counts = { m1: rows.length, m5: five.length, m15: fifteen.length };
+  if (rows.length < 35 || five.length < 25 || fifteen.length < 25) {
+    return {
+      direction: "WAIT", setup: "COLLECTING NATIVE TIMEFRAMES", score: 0,
+      confidence: "INSUFFICIENT", pattern: "NONE",
+      bias: { m1: rows.length >= 25 ? v4Bias(rows) : "UNKNOWN", m5: five.length >= 25 ? v4Bias(five) : "UNKNOWN", m15: fifteen.length >= 25 ? v4Bias(fifteen) : "UNKNOWN" },
+      sampleCounts: counts,
+      reasons: ["Waiting for 35 one-minute and 25 native five-/fifteen-minute candles"]
+    };
+  }
+  const b1 = v4Bias(rows), b5 = v4Bias(five), b15 = v4Bias(fifteen);
+  const p = v4Pattern(rows), cl = rows.map(c => c.close), currentRsi = rsi(cl);
+  const fast = ema(cl, 9), slow = ema(cl, 21), last = rows[rows.length - 1];
+  const recent = rows.slice(-21, -1);
+  const hi = Math.max(...recent.map(c => c.high)), lo = Math.min(...recent.map(c => c.low));
+  let up = 0, down = 0, flipUp = 0, flipDown = 0;
+  const upReasons = [], downReasons = [];
+  if (b1 === "UP") { up++; upReasons.push("1m trend up"); }
+  if (b1 === "DOWN") { down++; downReasons.push("1m trend down"); }
+  if (b5 === "UP") { up++; upReasons.push("5m confirms up"); }
+  if (b5 === "DOWN") { down++; downReasons.push("5m confirms down"); }
+  if (b15 === "UP") up++;
+  if (b15 === "DOWN") down++;
+  if (p === "HAMMER" || p === "BULLISH ENGULFING") { flipUp += 2; upReasons.push(p); }
+  if (p === "SHOOTING STAR" || p === "BEARISH ENGULFING") { flipDown += 2; downReasons.push(p); }
+  if (last.low < lo && last.close > lo) { flipUp += 2; upReasons.push("Failed breakdown reclaim"); }
+  if (last.high > hi && last.close < hi) { flipDown += 2; downReasons.push("Failed breakout rejection"); }
+  if (last.close > hi) up++;
+  if (last.close < lo) down++;
+  if (currentRsi >= 50 && currentRsi < 70 && fast > slow) up++;
+  if (currentRsi <= 50 && currentRsi > 30 && fast < slow) down++;
+  let direction = "WAIT", setup = "NO SETUP", score = 0, reasons = ["No aligned setup"];
+  if (flipUp >= 2 && b1 !== "DOWN" && b5 !== "DOWN" && flipUp > flipDown) {
+    direction = "BUY"; setup = "FLIP UP"; score = Math.min(95, 55 + flipUp * 7); reasons = upReasons;
+  } else if (flipDown >= 2 && b1 !== "UP" && b5 !== "UP" && flipDown > flipUp) {
+    direction = "SELL"; setup = "FLIP DOWN"; score = Math.min(95, 55 + flipDown * 7); reasons = downReasons;
+  } else if (up >= 3 && b1 === "UP" && b5 === "UP" && up > down) {
+    direction = "BUY"; setup = "RIDE UP"; score = Math.min(95, 50 + up * 8); reasons = upReasons;
+  } else if (down >= 3 && b1 === "DOWN" && b5 === "DOWN" && down > up) {
+    direction = "SELL"; setup = "RIDE DOWN"; score = Math.min(95, 50 + down * 8); reasons = downReasons;
+  }
+  if (p === "DOJI" || (b1 === "UP" && b5 === "DOWN") || (b1 === "DOWN" && b5 === "UP")) {
+    direction = "WAIT"; setup = p === "DOJI" ? "DOJI / WAIT" : "TIMEFRAME CONFLICT"; score = 0;
+    reasons = ["Setup vetoed by indecision or 1m/5m conflict"];
+  }
+  const learningAdjustment = direction === "WAIT" ? 0 : learnerV5.getAdjustment(asset, setup, direction);
+  score = Math.max(0, Math.min(99, score + learningAdjustment));
+  const flipRisk = direction === "WAIT" ? 50 : Math.min(95, 15 + (direction === "BUY" ? flipDown : flipUp) * 18);
+  return {
+    direction, setup, score, learningAdjustment, flipRisk,
+    lockCandidate: direction !== "WAIT" && score >= 82 && flipRisk <= 25,
+    confidence: score >= 82 ? "STRONG" : score >= 70 ? "READY" : score >= 60 ? "EARLY" : score ? "WEAK" : "NO TRADE",
+    pattern: p, rsi: Number(currentRsi.toFixed(1)),
+    bias: { m1: b1, m5: b5, m15: b15 }, sampleCounts: counts,
+    support: lo, resistance: hi, reasons
+  };
+}
+function refreshV5Analysis(asset) {
+  const analysis = v4Analysis(asset);
+  market[asset].analysis = analysis;
+  const key = analysis.direction === "WAIT" ? "WAIT" : analysis.setup + "_" + analysis.direction;
+  if (key !== lastSignal[asset]) {
+    lastSignal[asset] = key;
+    // Proof trades must match the dashboard's qualified lock criteria.
+    // Do not contaminate the measured sample with EARLY/READY signals.
+    if (analysis.direction !== "WAIT" && analysis.score >= 82 && analysis.flipRisk <= 25) {
+      createProofTrade(asset, analysis);
+    }
+  }
+}
 function v3Probability(asset, setup, direction) {
   // Empirical Coinbase spot-paper hit rate, NOT a Kalshi contract probability.
   // Beta(10,10) shrinkage reduces extreme estimates from small samples.
-  const stats = learner.getStats();
+  const stats = learnerV5.getStats();
   const group = (stats.groups || []).find(g =>
     g.asset === asset && g.setup === setup && g.direction === direction
   );
@@ -559,7 +653,7 @@ function v3Probability(asset, setup, direction) {
     note: "Historical spot-paper outcomes; not a calibrated Kalshi settlement probability."
   };
 }
-app.get("/api/v4", (req,res)=>{ res.set("Cache-Control","no-store"); const byAsset={}; for(const a of ASSETS) { byAsset[a]=v4Analysis(a); byAsset[a].probability=v3Probability(a,byAsset[a].setup,byAsset[a].direction); } const done=proof.filter(t=>t.status!=="OPEN"),wins=done.filter(t=>t.status==="WIN").length; const pnl=done.reduce((s,t)=>s+(t.pnl||0),0); res.json({version:"4.0",markets:market,analysis:byAsset,proof:{total:proof.length,resolved:done.length,open:proof.filter(t=>t.status==="OPEN").length,wins,losses:done.filter(t=>t.status==="LOSS").length,winRate:done.length?Number((wins/done.length*100).toFixed(1)):0,pnl:Number(pnl.toFixed(2)),trades:proof.slice(0,50)},risk:{locked:V4_RISK.locked,reason:V4_RISK.reason,dailyPnl:V4_RISK.dailyPnl,dailyStop:30,lossStreak:V4_RISK.lossStreak,lossStreakStop:3},window:{remainingMs:900000-(Date.now()%900000),entryWindow:Math.floor((Date.now()%900000)/60000)>=3&&Math.floor((Date.now()%900000)/60000)<=4}}); });
+app.get("/api/v4", (req,res)=>{ res.set("Cache-Control","no-store"); const byAsset={}; for(const a of ASSETS) { byAsset[a]=v4Analysis(a); byAsset[a].probability=v3Probability(a,byAsset[a].setup,byAsset[a].direction); } const marketView={}; for(const [asset,m] of Object.entries(market)) { const {candles,candlesByTimeframe,...view}=m; marketView[asset]=view; } const v5Trades=proof.filter(t=>t.engineVersion==="v5"); const done=v5Trades.filter(t=>t.status!=="OPEN"),wins=done.filter(t=>t.status==="WIN").length; const pnl=done.reduce((s,t)=>s+(t.pnl||0),0); res.json({version:"5.0",markets:marketView,analysis:byAsset,proof:{total:v5Trades.length,legacyArchived:proof.length-v5Trades.length,resolved:done.length,open:v5Trades.filter(t=>t.status==="OPEN").length,wins,losses:done.filter(t=>t.status==="LOSS").length,winRate:done.length?Number((wins/done.length*100).toFixed(1)):0,pnl:Number(pnl.toFixed(2)),trades:v5Trades.slice(0,50)},risk:{locked:V4_RISK.locked,reason:V4_RISK.reason,dailyPnl:V4_RISK.dailyPnl,dailyStop:30,lossStreak:V4_RISK.lossStreak,lossStreakStop:3},window:{remainingMs:900000-(Date.now()%900000),entryWindow:Math.floor((Date.now()%900000)/60000)>=3&&Math.floor((Date.now()%900000)/60000)<=4}}); });
 app.get("/v4", (req,res)=>{ res.type("html").send([
 "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'><title>STRIKELINE V4</title><style>",
 "body{margin:0;padding:16px;background:#090909;color:#eee8dc;font:14px Arial}.logo{font: bold 30px Georgia;letter-spacing:5px;color:#d8b77a}.sub,.small{color:#a99c89;font-size:11px;line-height:1.7}.section{font:16px Georgia;color:#d8b77a;letter-spacing:2px;margin:24px 0 12px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px}.card{background:#151515;border:1px solid #49351e;border-radius:8px;padding:14px}.price,.stat{font-size:24px;margin:12px 0}.buy{color:#55c98d}.sell{color:#e0645d}.wait{color:#d8b77a}.pill{color:#d8b77a;border:1px solid #594326;border-radius:12px;padding:4px 7px;font-size:10px}.table{overflow:auto}table{width:100%;min-width:600px;border-collapse:collapse;font-size:11px}td,th{text-align:left;padding:9px;border-bottom:1px solid #30291f}th{color:#d8b77a}.foot{color:#817767;font-size:10px;line-height:1.7;margin-top:24px}</style></head><body>",
